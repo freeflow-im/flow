@@ -229,7 +229,7 @@ How each part of MCP Docs works, area by area: what CLAUDE.md points to. Read th
   `client/src/desktopBridge.ts`, with the window's `WINDOW_ID`), which the tools act on when no id is given.
   An edit tool on the file a window shows runs in that window, as the built-in assistant's tools do: `FileHub.live`
   (`LiveEditor`) is `server/windowTools.ts`, which sends the call to the window (`GET /api/local/tool-calls`,
-  server-sent events) and waits for its answer (`POST /api/local/tool-calls/:id`); `AgentProvider`'s
+  server-sent events, over the window's WebSocket: `liveEvents.ts`) and waits for its answer (`POST /api/local/tool-calls/:id`); `AgentProvider`'s
   `runWindowCall` runs it with `runTool` on the open editor, so it is undoable (calls less than a minute apart
   share an undo group), asks about destructive changes (`confirmationFor`, opening the panel), and is saved by
   the editor. A window that no longer has the file answers `unavailable`, and the tool runs headless on the
@@ -305,6 +305,12 @@ How each part of MCP Docs works, area by area: what CLAUDE.md points to. Read th
   are watched (`DirWatchers`, `server/folderWatch.ts`, not recursively), a file whose time is not the one the store
   knows is a new revision (`LocalSheetStore.fileChanged`/`retime`), and `GET /api/local/folder-changes?folder=` tells
   the home page's list to load again.
+- The client opens every such stream with `listen` (`client/src/liveEvents.ts`). On the web each is an EventSource (HTTP/2
+  carries them all on one connection). In the desktop app every stream of a window goes over one WebSocket, `/api/live`
+  (`apps/mcp-docs/desktop/liveSocket.ts`, on the desktop server only): the page asks for each stream by its path, and
+  the desktop server opens it on itself and passes on each event. Chromium allows a page only 6 HTTP/1.1 connections to
+  one address, shared by all the windows on a folder, and each window held one or two streams for as long as it was
+  open: with a fourth window nothing new could load (a blank tab, saves waiting). WebSockets do not count toward that limit.
 - The hosted app's public site for visitors: the front page (`LandingPage`) is drawn when the app is built
   (`pnpm build` runs `scripts/prerender-landing.ts` on `client/src/landingPrerender.tsx`, making
   `dist/client/landing.html` with its head for search engines), and the server sends it at / to a visitor who is not
@@ -399,9 +405,9 @@ How each part of MCP Docs works, area by area: what CLAUDE.md points to. Read th
   page (pdf.js, with Range requests for only the parts that page needs), and documents, spreadsheets and presentations a
   small rendering of their start (`GET /api/library/preview/:id`, `shared/preview.ts`). A card loads nothing until it
   scrolls near the view, and then through `thumbQueue.ts`: at most three loads at once, the newest first, a card that
-  goes away dropped. The queue is what keeps the cards from staying blank in the desktop app, where each window holds
-  one or two of the browser's six connections to the folder's server open for its event streams (`folder-changes`,
-  `tool-calls`), so forty loads at once left the small preview requests waiting behind PDFs and videos.
+  goes away dropped. The queue keeps forty loads at once from leaving the small preview requests waiting behind PDFs and
+  videos in the browser's six connections to the folder's server (the desktop app's event streams no longer use them:
+  `liveEvents.ts`).
 - Recents, a tab beside the folder's name on the home page (`/?recents=1`, `FileLibrary`'s `otherList`): the last
   20 files the user opened, in any folder. Each page that shows a file reports it (`useRecentOpens`,
   `POST /api/recents`) to `RecentOpens` (`server/recents.ts`), which names it by kind and id on the web and by

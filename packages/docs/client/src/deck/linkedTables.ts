@@ -8,6 +8,7 @@ import type { ChartElement, TableElement } from '../../../shared/deck.ts';
 import type { LinkedChart } from '../../../shared/chart.ts';
 import { refOf, type LinkedTable, type SheetTableRef } from '../../../shared/sheetTable.ts';
 import { api } from '../api.ts';
+import { listen } from '../liveEvents.ts';
 import type { DeckController } from './controller.ts';
 
 export interface LinkedTableIo {
@@ -20,19 +21,15 @@ export interface LinkedTableIo {
 const browserIo: LinkedTableIo = {
   fetch: (id, ref) => api.sheetTable(id, ref),
   fetchChart: (id, chartId) => api.sheetChart(id, chartId),
-  follow: (id, onRev) => {
-    if (typeof EventSource === 'undefined') return () => {};
-    const events = new EventSource(`/api/revisions/${encodeURIComponent(id)}`);
-    events.onmessage = (e: MessageEvent<string>) => {
+  follow: (id, onRev) =>
+    listen(`/api/revisions/${encodeURIComponent(id)}`, (data) => {
       try {
-        const rev = (JSON.parse(e.data) as { rev?: unknown }).rev;
+        const rev = (JSON.parse(data) as { rev?: unknown }).rev;
         if (typeof rev === 'string') onRev(rev);
       } catch {
         // not an announcement
       }
-    };
-    return () => events.close();
-  },
+    }),
 };
 
 export class LinkedTableSync {

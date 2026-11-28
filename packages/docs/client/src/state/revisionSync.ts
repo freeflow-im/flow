@@ -4,6 +4,7 @@
 // new revision, and an editor with nothing unsaved loads it straight away.
 import type { SheetMeta } from '../../../shared/types.ts';
 import { ApiError } from '../api.ts';
+import { listen } from '../liveEvents.ts';
 import type { AutoSaver } from './store.ts';
 
 export interface RevisionSource<D> {
@@ -64,10 +65,9 @@ export class RevisionSync<D> {
   /** Follow the server's announcements for the editor. Returns the function that stops. */
   attach(target: RevisionTarget<D>): () => void {
     this.target = target;
-    const events = typeof EventSource === 'undefined' ? null : new EventSource(`/api/revisions/${encodeURIComponent(this.id)}`);
-    if (events) events.onmessage = (e: MessageEvent<string>) => void this.heard(e.data);
+    const stop = listen(`/api/revisions/${encodeURIComponent(this.id)}`, (data) => void this.heard(data));
     return () => {
-      events?.close();
+      stop();
       this.target = null;
     };
   }

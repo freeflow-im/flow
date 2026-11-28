@@ -36,6 +36,7 @@ import { appName } from '../brand.ts';
 import { inDesktopApp, PlaceSwitch } from '../components/PlaceSwitch.tsx';
 import { downloadLink, DownloadFromWebDialog, pathOfFile, UploadToWebDialog } from '../components/WebCopyDialogs.tsx';
 import { downloadPdf } from '../print.ts';
+import { listen } from '../liveEvents.ts';
 
 const pathOf = (s: LibraryItem) => filePath(s.kind, s.id);
 
@@ -547,10 +548,8 @@ function FileList() {
   useEffect(() => setItems(null), [folder, rootKey]);
   // In the desktop app, other programs add, remove and change files in the folder too: the list follows them.
   useEffect(() => {
-    if (!local || otherShown || typeof EventSource === 'undefined') return;
-    const events = new EventSource(`/api/local/folder-changes?folder=${encodeURIComponent(folder)}`);
-    events.onmessage = () => void load();
-    return () => events.close();
+    if (!local || otherShown) return;
+    return listen(`/api/local/folder-changes?folder=${encodeURIComponent(folder)}`, () => void load());
   }, [local, otherShown, folder]);
   // A file dragged from the list to a folder of the suite's tree (DocsNav) moved: the list (and the tree) read again.
   const loadNow = useRef(load);
