@@ -46,3 +46,13 @@ describe('several-file import queue', () => {
     expect(queueFinished(q)).toBe(false);
   });
 });
+
+describe('a file the folder already has', () => {
+  it('is marked skipped, counts as through, and is no failure', async () => {
+    const q = await runImports([file('a.md'), file('notes.md'), file('c.md')], async (f) => (f.name === 'notes.md' ? 'skipped' : undefined), () => {});
+    expect(q.map((i) => i.state)).toEqual(['done', 'skipped', 'done']);
+    expect(q[1].error).toBeUndefined();
+    expect(queueDone(q)).toBe(3);
+    expect(queueFinished(q)).toBe(true);
+  });
+});

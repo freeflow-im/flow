@@ -2,6 +2,7 @@ import { DatabaseSync } from '#runtime/sqlite';
 import { GRANTS_DDL } from '@flow/shared/grants';
 import { migrateToGrants } from './access.ts';
 import { SEARCH_DDL } from './search.ts';
+import { UPLOADS_DDL } from './uploads.ts';
 
 export type DB = DatabaseSync;
 
@@ -287,4 +288,6 @@ function migrate(db: DB): void {
   // The words of every document, for search (server/search.ts); SheetStore fills it, documents from before it are indexed
   // by its background pass.
   db.exec(SEARCH_DDL);
+  // What each document was imported from, so the same upload is not added to its folder twice (server/uploads.ts).
+  db.exec(UPLOADS_DDL);
 }

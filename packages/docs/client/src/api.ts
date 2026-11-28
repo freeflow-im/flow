@@ -128,6 +128,13 @@ async function uploadFile(name: string, file: Blob, folder?: Place): Promise<Sto
   return (data as { file: StoredFile }).file;
 }
 
+/** An upload as the server compares it with a folder's files: its name, size and SHA-256 (client/src/uploadKey.ts). */
+export interface UploadKey {
+  name: string;
+  size: number;
+  sha256: string;
+}
+
 /** A folder of the library (shared/folders.ts): its name and its path from the top. */
 export interface FolderInfo {
   name: string;
@@ -250,6 +257,11 @@ export const api = {
   /** Delete an empty folder. */
   deleteFolder: (path: Place) => request<{ ok: true }>('DELETE', `/api/folders${inFolder(path, true)}`),
   /** Move a document (any kind) or a stored file ('file') into a folder (of the same root). */
+  /** A file of the folder that already is this upload (the same name and bytes: server/uploads.ts), or null. */
+  uploadMatch: (folder: Place, u: UploadKey) =>
+    request<{ match: { kind: SheetMeta['kind']; id: string; title: string } | null }>('GET', `/api/library/upload-match?${new URLSearchParams({ name: u.name, size: String(u.size), sha256: u.sha256 })}${inFolder(folder)}`),
+  /** Note the upload a document was just imported from, so the same file is not imported into its folder again. */
+  uploadRecord: (folder: Place, id: string, u: UploadKey) => request<{ ok: true }>('POST', `/api/library/upload-record${inFolder(folder, true)}`, { id, ...u }),
   moveToFolder: (kind: SheetMeta['kind'] | 'file', id: string, folder: Place) => request<{ ok: true }>('POST', '/api/library/move', { kind, id, ...placeFields(folder), folder: typeof folder === 'string' ? folder : folder.folder }),
   /**
    * Put a file in another root (FreeFlow suite): `shared` true shares it with the organization (Organization files),

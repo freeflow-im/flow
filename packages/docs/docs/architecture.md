@@ -263,6 +263,11 @@ How each part of MCP Docs works, area by area: what CLAUDE.md points to. Read th
 - Files dropped on the file list (`FileLibrary`): a single file is imported and opened (`onImport`), as one picked or pasted is.
   Several at once go to `onImportMany`, which imports them one after another with `runImports` (`client/src/importQueue.ts`)
   and opens none; `ImportProgress` is the card in the corner showing each file's state.
+- An upload a web folder already has is not added again (`server/uploads.ts`): before storing, `HomePage.addImport` hashes the
+  file in the browser (`client/src/uploadKey.ts`) and asks `GET /api/library/upload-match`. A stored file matches by its name,
+  size and bytes. A document made from an upload no longer holds its bytes, so the upload's name and hash are recorded with it
+  (`POST /api/library/upload-record`, the `doc_uploads` table) and match only while its title and `updated_at` are as imported.
+  A skipped file is `skipped` in the queue ("Already there" on the card). The desktop app's folder does not check: it numbers a copy.
 - A PDF's text is read as Markdown by `server/pdfMarkdown.ts` (`pdfToMarkdown`, on LiteParse: PDFium for the text and
   layout, Tesseract OCR for the pages that are scans, in worker processes with a deadline; pictures are left out).
   `read_doc` on a stored PDF reads it, and Convert to Markdown (the PDF's page and its menu in the list,
