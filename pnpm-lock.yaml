@@ -56,10 +56,16 @@ importers:
       '@flow/docs':
         specifier: workspace:*
         version: link:../../packages/docs
+      ws:
+        specifier: ^8.18.0
+        version: 8.21.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
+      '@types/ws':
+        specifier: ^8.18.1
+        version: 8.18.1
       electron:
         specifier: 'catalog:'
         version: 44.10.1

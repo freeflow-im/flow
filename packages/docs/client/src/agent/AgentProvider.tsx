@@ -27,6 +27,7 @@ import type { SheetController } from '../state/controller.ts';
 import { confirmationFor, runClientTool, ToolError, type OpenedDoc } from './clientTools.ts';
 import { browserExtensionPresent, checkBrowserExtension, isWebTool, runWebTool, WebToolError } from './browserBridge.ts';
 import { keepDeckPictures, linkDeckTables } from './deckTools.ts';
+import { listen } from '../liveEvents.ts';
 
 export interface OpenSheet {
   ctl: SheetController;
@@ -750,20 +751,18 @@ export function AgentProvider({ children }: { children: ReactNode }) {
   windowCallRef.current = runWindowCall;
 
   useEffect(() => {
-    if (!user || !desktop || typeof EventSource === 'undefined') return;
-    const events = new EventSource(`/api/local/tool-calls?window=${encodeURIComponent(desktop.windowId)}`);
+    if (!user || !desktop) return;
     // One at a time, in the order the agent made them.
     let queue = Promise.resolve();
-    events.onmessage = (e) => {
+    return listen(`/api/local/tool-calls?window=${encodeURIComponent(desktop.windowId)}`, (data) => {
       let call: WindowToolCall;
       try {
-        call = JSON.parse(e.data as string) as WindowToolCall;
+        call = JSON.parse(data) as WindowToolCall;
       } catch {
         return;
       }
       queue = queue.then(() => windowCallRef.current(call)).catch((err: unknown) => console.error(err));
-    };
-    return () => events.close();
+    });
   }, [user, desktop]);
 
   const send = (text: string, images: AgentImage[] = [], opts: { inline?: boolean } = {}) => {

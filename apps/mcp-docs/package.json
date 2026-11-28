@@ -20,10 +20,12 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@flow/docs": "workspace:*"
+    "@flow/docs": "workspace:*",
+    "ws": "^8.18.0"
   },
   "devDependencies": {
     "@types/node": "catalog:",
+    "@types/ws": "^8.18.1",
     "electron": "catalog:",
     "electron-builder": "^26.15.3",
     "typescript": "catalog:",

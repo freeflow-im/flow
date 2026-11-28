@@ -10,6 +10,7 @@ import type { PdfAnswer } from '@flow/docs/server/pdf.ts';
 import type { WebAnswer } from '@flow/docs/server/webCopy.ts';
 import type { NewFilesSettings, NewFilesUpdate } from '@flow/docs/shared/types.ts';
 import { docsFile } from './docsRoot.js';
+import { serveLiveSocket } from './liveSocket.ts';
 
 // The Docs code (packages/docs) is loaded from where it is (docsRoot.js): the workspace link in a clone, `docs/` in the
 // packaged app. The types are the package's; the modules are the same files.
@@ -83,10 +84,17 @@ const app = await buildApp({
   blob: null,
   pdf,
 });
+// A window's live updates come over one WebSocket (desktop/liveSocket.ts): its event streams would use up the 6
+// connections Chromium allows to one address, and the next tab on the folder could not load.
+let port = 0;
+const closeSockets = serveLiveSocket(app.server, {
+  port: () => port,
+  auth: process.env.LOCAL_TOKEN && process.env.LOCAL_COOKIE ? { cookie: process.env.LOCAL_COOKIE, token: process.env.LOCAL_TOKEN } : undefined,
+});
 // Loopback only, on a port the system picks unless one is given.
 await app.listen({ port: Number(process.env.PORT ?? 0), host: '127.0.0.1' });
 const address = app.server.address();
-const port = typeof address === 'object' && address ? address.port : 0;
+port = typeof address === 'object' && address ? address.port : 0;
 if (process.send) process.send({ port });
 else console.log(`Serving ${dir} at http://127.0.0.1:${port}`);
 
@@ -96,6 +104,7 @@ const close = (why: string) => {
   // would, and the process stayed with its port closed, so tabs sent to it came up blank. Whatever is still open, the
   // process ends soon after.
   setTimeout(() => process.exit(0), 3000).unref();
+  closeSockets();
   app.close().then(
     () => process.exit(0),
     () => process.exit(1),
