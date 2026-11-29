@@ -37,6 +37,21 @@ fieldset{border:0;padding:0;margin:14px 0}legend{font-weight:600;padding:0;margi
 .org input{margin:0;accent-color:var(--accent)}
 .pick{align-items:flex-start}.pick input{margin-top:3px}.pick strong{display:block;font-weight:600}.pick .small{display:block;margin-top:2px}
 .warn{color:var(--error)}
+table.scopes{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--card)}
+.scopes tr+tr td,.scopes tr+tr th{border-top:1px solid var(--line)}
+.scopes tr:has(.tick input:checked){background:var(--pick)}
+.scopes td,.scopes th{padding:8px 10px;vertical-align:top;text-align:left}
+.scopes .tick{width:1%;padding-right:0}.scopes .tick input{margin:3px 0 0;accent-color:var(--accent)}
+.scopes th{font-weight:600;font-size:14px;width:36%}.scopes th label{cursor:pointer}
+.scopes .what{font-size:12px;line-height:1.4;color:var(--soft)}
+.scopes .what .warn{display:block;margin-top:3px}
+.scopes .desc{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.scopes .more{position:absolute;opacity:0;pointer-events:none}
+.scopes .more:checked~.desc{-webkit-line-clamp:unset;display:block}
+.scopes .morelink{color:var(--accent);cursor:pointer;font-size:12px}
+.scopes .morelink::after{content:'more'}.scopes .more:checked~.morelink::after{content:'less'}
+.scopes .more:focus-visible~.morelink{outline:2px solid var(--accent);outline-offset:1px}
+@media (max-width:480px){.scopes th{width:auto}}
 label.field{display:block;margin:12px 0 4px;font-weight:600}
 input[type=text]{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:var(--card);color:inherit}
 .btn{display:inline-block;padding:9px 16px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit;font:inherit;cursor:pointer;text-decoration:none}
@@ -67,10 +82,15 @@ export function consentPage(v: ConsentView): string {
   // The admin tools (agents.md §1.4) only for someone who owns or administers one of their organizations.
   const adminsOnly = new Set(SCOPE_GROUPS.filter((g) => g.adminsOnly).map((g) => g.id));
   const groups = offeredGroups(v.scopes.join(' ')).filter((g) => !adminsOnly.has(g.id) || !!v.adminOrganizations?.length);
+  // One row per group (Scott, 2026-11-29: the boxes were hard to read): the box, the name, and the description in small
+  // type, two lines until "more" opens it. The toggle has no name, so the form never sends it; the warning always shows.
   const picks = groups
     .map((g) => {
       const t = groupText(g);
-      return `<label class="org pick"><input type="checkbox" name="grant_${g.id}" value="on"${g.checked ? ' checked' : ''}> <span><strong>${escapeHtml(t.title)}</strong><span class="muted small">${escapeHtml(t.detail)}</span>${t.warning ? `<span class="small warn">${escapeHtml(t.warning)}</span>` : ''}</span></label>`;
+      const id = `grant_${g.id}`;
+      // Two lines of the column hold about 70 characters: a shorter description needs no "more".
+      const long = t.detail.length > 70;
+      return `<tr><td class="tick"><input type="checkbox" id="${id}" name="${id}" value="on"${g.checked ? ' checked' : ''}></td><th scope="row"><label for="${id}">${escapeHtml(t.title)}</label></th><td class="what">${long ? `<input type="checkbox" class="more" id="more_${g.id}" aria-label="Show the whole description">` : ''}<span class="desc">${escapeHtml(t.detail)}</span>${long ? `<label class="morelink" for="more_${g.id}"></label>` : ''}${t.warning ? `<span class="warn">${escapeHtml(t.warning)}</span>` : ''}</td></tr>`;
     })
     .join('');
   const mail = groups.some((g) => g.id === 'mail' || g.id === 'send');
@@ -105,7 +125,7 @@ ${v.error ? `<p class="error">${escapeHtml(v.error)}</p>` : ''}
   <input type="hidden" name="scopes_form" value="1">
   <fieldset>
     <legend>${name} may use</legend>
-    ${picks}
+    <table class="scopes">${picks}</table>
   </fieldset>
   <fieldset>
     <legend>Organization</legend>
