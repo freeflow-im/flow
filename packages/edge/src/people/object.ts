@@ -19,10 +19,18 @@ import {
   keyOf, parseCsv, planImport, type ColumnTarget, type FieldDef, type FieldValue, type ImportInput, type PersonInput,
 } from './model';
 import './tools';
+import { renderMarkdown, renderEmailHtml } from '../broadcast/render';
+import { MailError, sendMail, type MailEnv } from '../mail';
+import {
+  BATCH, BATCH_PAUSE_MS, IMAGE_MAX_BYTES, IMAGE_TYPES, LATER_MS, NEWSLETTER_DDL, PreviewBody, RESEND_GAP_MS, SendBody, TEST_GAP_MS,
+  TestBody, footerFor, newSecret, newsletterMail, signUnsubscribe, unsubscribeUrl, verifyUnsubscribe, type NewsletterDTO, type NewsletterStatus,
+} from './newsletter';
 
-export interface PeopleEnv {
+export interface PeopleEnv extends MailEnv {
   /** The organization's event log: `people.changed`, `people.lists.changed`. */
   EVENTS?: DurableObjectNamespace<import('../events/object').Events>;
+  /** Images pasted into a newsletter (§13), served with no session at /v1/newsletter-images/<org>/<token>. */
+  BLOBS?: R2Bucket;
 }
 
 /** A person as the API answers it. */
@@ -38,6 +46,10 @@ export interface PersonDTO {
   timezone?: string;
   avatarUrl?: string;
   notes?: string;
+  /** Opted out of email (§13): never emailed from any list. When and how, when they have. */
+  optedOut: boolean;
+  optedOutAt?: string;
+  optedOutHow?: OptOutHow;
   stageId: string | null;
   fields: Record<string, FieldValue>;
   /** The ids of the lists they are on. */
@@ -47,6 +59,9 @@ export interface PersonDTO {
   createdAt: string;
   updatedAt: string;
 }
+
+/** How a person came to opt out: their unsubscribe link, a hard bounce, or a member's or import's choice. */
+export type OptOutHow = 'unsubscribe' | 'bounce' | 'manual' | 'import';
 
 export interface ListDTO { id: string; name: string; description?: string; count: number; createdBy: string | null; createdAt: string; updatedAt: string }
 export interface StageDTO { id: string; name: string; color?: string; count: number }
@@ -85,7 +100,9 @@ export const PEOPLE_DDL: readonly string[] = [
 ];
 
 /** Columns added to `people` after it was first made: each is added once, where the table lacks it. */
-const PEOPLE_COLUMNS: readonly [string, string][] = [['website', 'TEXT'], ['timezone', 'TEXT'], ['avatar_url', 'TEXT']];
+const PEOPLE_COLUMNS: readonly [string, string][] = [
+  ['website', 'TEXT'], ['timezone', 'TEXT'], ['avatar_url', 'TEXT'], ['opted_out_at', 'INTEGER'], ['opted_out_how', 'TEXT'],
+];
 
 const SORTS: Record<string, string> = {
   name: 'name COLLATE NOCASE', email: 'email', company: 'company COLLATE NOCASE', stage: 'stage_pos', updated: 'updated_at', created: 'created_at',
@@ -108,7 +125,7 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
 
 interface PersonRow {
   id: string; email: string; name: string; company: string | null; title: string | null; phone: string | null; notes: string | null;
-  website: string | null; timezone: string | null; avatar_url: string | null;
+  website: string | null; timezone: string | null; avatar_url: string | null; opted_out_at: number | null; opted_out_how: string | null;
   stage_id: string | null; fields: string; source: string; created_by: string | null; created_at: number; updated_at: number;
 }
 
@@ -117,12 +134,23 @@ const toPerson = (r: PersonRow, lists: string[]): PersonDTO => ({
   ...(r.company ? { company: r.company } : {}), ...(r.title ? { title: r.title } : {}),
   ...(r.phone ? { phone: r.phone } : {}), ...(r.website ? { website: r.website } : {}), ...(r.timezone ? { timezone: r.timezone } : {}),
   ...(r.avatar_url ? { avatarUrl: r.avatar_url } : {}), ...(r.notes ? { notes: r.notes } : {}),
+  optedOut: r.opted_out_at !== null && r.opted_out_at !== undefined,
+  ...(r.opted_out_at ? { optedOutAt: iso(r.opted_out_at), optedOutHow: (r.opted_out_how ?? 'manual') as OptOutHow } : {}),
   stageId: r.stage_id, fields: JSON.parse(r.fields) as Record<string, FieldValue>, lists, source: r.source,
   createdBy: r.created_by, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
 });
 
 /** Whether a caller may change the stages and the extra fields. */
 const isAdmin = (caller: CallerContext) => caller.account?.role === 'owner' || caller.account?.role === 'admin';
+
+/** The name a newsletter is from by default: the sender's. */
+const senderName = (caller: CallerContext): string => (caller.account?.displayName || caller.user?.email || 'FreeFlow').replace(/[<>@"\r\n]/g, '').slice(0, 80) || 'FreeFlow';
+
+/** Where replies to a newsletter go: the sender's own address. */
+const replyTo = (caller: CallerContext): string | null => caller.account?.address || caller.account?.linkedAddress || caller.user?.email || null;
+
+/** Where a newsletter image is kept in R2. */
+export const newsletterImageKey = (org: string, token: string): string => `people-newsletter/${org}/${token}`;
 
 /** How a write says where a person came from (§3.1): an agent's write, an app's, else the person's own. */
 function sourceOf(caller: CallerContext, fallback: string): string {
@@ -145,6 +173,7 @@ export class People extends DurableObject<PeopleEnv> {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     for (const ddl of PEOPLE_DDL) this.sql.exec(ddl);
+    for (const ddl of NEWSLETTER_DDL) this.sql.exec(ddl);
     const have = new Set(this.sql.exec('PRAGMA table_info(people)').toArray().map((r) => String(r.name)));
     for (const [column, type] of PEOPLE_COLUMNS) if (!have.has(column)) this.sql.exec(`ALTER TABLE people ADD COLUMN ${column} ${type}`);
     if (!this.sql.exec('SELECT 1 FROM stages LIMIT 1').toArray().length) {
@@ -310,6 +339,7 @@ export class People extends DurableObject<PeopleEnv> {
     const fresh = new Set(checked.filter((p) => !known.has(p.email)).map((p) => p.email)).size;
     if (fresh && this.count() + fresh > MAX_PEOPLE) throw badRequest(`at most ${MAX_PEOPLE} people in an organization`);
     const change: Change & { ids: string[] } = { added: [], updated: [], deleted: [], ids: [] };
+    const optOutHow: OptOutHow = source === 'import' ? 'import' : 'manual';
     const now = Date.now(), by = caller.account?.id ?? null;
     this.ctx.storage.transactionSync(() => {
       for (const p of checked) {
@@ -319,9 +349,10 @@ export class People extends DurableObject<PeopleEnv> {
           const id = newId('p');
           const fields = Object.fromEntries(Object.entries(p.fields).filter(([, v]) => v !== null));
           this.sql.exec(
-            'INSERT INTO people (id, email, name, company, title, phone, website, timezone, avatar_url, notes, stage_id, fields, source, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO people (id, email, name, company, title, phone, website, timezone, avatar_url, notes, stage_id, fields, source, created_by, created_at, updated_at, opted_out_at, opted_out_how) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             id, p.email, p.name ?? '', p.company || null, p.title || null, p.phone || null, p.website || null, p.timezone || null, p.avatarUrl || null,
             p.notes || null, stage ?? null, JSON.stringify(fields), p.source || source, by, p.createdAt ?? now, now,
+            p.optedOut ? now : null, p.optedOut ? optOutHow : null,
           );
           known.set(p.email, this.personRow(id)!);
           change.added.push(id);
@@ -336,6 +367,8 @@ export class People extends DurableObject<PeopleEnv> {
             keep(p.website, had.website), keep(p.timezone, had.timezone), keep(p.avatarUrl, had.avatar_url), keep(p.notes, had.notes),
             stage !== undefined ? stage : had.stage_id, JSON.stringify(fields), p.source || had.source, p.createdAt ?? had.created_at, now, had.id,
           );
+          // An add or import can turn an opt-out on, never off: an unsubscribe must not be undone by re-importing a list.
+          if (p.optedOut && !had.opted_out_at) this.sql.exec('UPDATE people SET opted_out_at = ?, opted_out_how = ? WHERE id = ?', now, optOutHow, had.id);
           if (!change.updated.includes(had.id) && !change.added.includes(had.id)) change.updated.push(had.id);
           if (!change.ids.includes(had.id)) change.ids.push(had.id);
         }
@@ -378,9 +411,12 @@ export class People extends DurableObject<PeopleEnv> {
     return gone;
   }
 
-  private patch(id: string, b: PersonPatch): PersonDTO {
+  private patch(id: string, b: PersonPatch, caller: CallerContext): PersonDTO {
     const had = this.personRow(id);
     if (!had) throw notFound('person');
+    if (b.optedOut === false && had.opted_out_at && !isAdmin(caller)) {
+      throw forbidden("only the organization's owners and admins can email someone again who opted out");
+    }
     this.requireStage(b.stageId);
     if (b.email && b.email !== had.email && this.sql.exec('SELECT 1 FROM people WHERE email = ?', b.email).toArray().length) {
       throw new ApiError(409, 'conflict', `${b.email} is already someone else in People`);
@@ -400,7 +436,16 @@ export class People extends DurableObject<PeopleEnv> {
       // A source is never empty: an empty one keeps what is there.
       b.stageId !== undefined ? b.stageId : had.stage_id, JSON.stringify(fields), b.source || had.source, b.createdAt ?? had.created_at, Date.now(), id,
     );
+    if (b.optedOut === true && !had.opted_out_at) this.setOptOut(id, true, 'manual');
+    if (b.optedOut === false && had.opted_out_at) this.setOptOut(id, false);
     return this.person(id);
+  }
+
+  /** Turns a person's opt-out on (with how) or off; true when it changed. */
+  setOptOut(id: string, on: boolean, how: OptOutHow = 'manual'): boolean {
+    if (on) this.sql.exec('UPDATE people SET opted_out_at = ?, opted_out_how = ?, updated_at = ? WHERE id = ? AND opted_out_at IS NULL', Date.now(), how, Date.now(), id);
+    else this.sql.exec('UPDATE people SET opted_out_at = NULL, opted_out_how = NULL, updated_at = ? WHERE id = ? AND opted_out_at IS NOT NULL', Date.now(), id);
+    return this.changed() > 0;
   }
 
   // ---- import (§8) --------------------------------------------------------------------------------------------------
@@ -452,7 +497,9 @@ export class People extends DurableObject<PeopleEnv> {
       this.sql.exec('INSERT INTO lists (id, name, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', listId, input.newListName, caller.account?.id ?? null, now, now);
     }
     // A created date comes from the file as an ISO time (builtInValue); the store keeps epoch ms.
-    const inputs: PersonInput[] = plan.rows.map(({ email, values: { createdAt, ...values }, fields }) => ({ email, ...values, ...(createdAt ? { createdAt: Date.parse(createdAt) } : {}), fields }));
+    const inputs: PersonInput[] = plan.rows.map(({ email, values: { createdAt, optedOut, ...values }, fields }) => ({
+      email, ...values, ...(createdAt ? { createdAt: Date.parse(createdAt) } : {}), ...(optedOut === 'true' ? { optedOut: true } : {}), fields,
+    }));
     const change = this.upsert(inputs, caller, sourceOf(caller, 'import'), { ...(listId ? { listId } : {}), ...(input.stageId ? { stageId: input.stageId } : {}), stageFor: input.stageFor ?? 'new' });
     const done: ImportReport = { ...report, added: change.added.length, updated: change.updated.length, ...(listId ? { listId } : {}), at: iso(now) };
     this.setState('last_import', JSON.stringify(done));
@@ -468,14 +515,14 @@ export class People extends DurableObject<PeopleEnv> {
       ? this.sql.exec('SELECT * FROM people WHERE id IN (SELECT person_id FROM list_members WHERE list_id = ?) ORDER BY name COLLATE NOCASE, id', listId)
       : this.sql.exec('SELECT * FROM people ORDER BY name COLLATE NOCASE, id')).toArray() as unknown as PersonRow[];
     const lists = this.listsOf(rows.map((r) => r.id));
-    const head = ['Email', 'Name', 'Company', 'Title', 'Phone', 'Website', 'Timezone', 'Avatar URL', 'Notes', 'Stage', 'Lists', ...defs.map((d) => d.label), 'Source', 'Created', 'Updated'];
+    const head = ['Email', 'Name', 'Company', 'Title', 'Phone', 'Website', 'Timezone', 'Avatar URL', 'Notes', 'Stage', 'Lists', ...defs.map((d) => d.label), 'Source', 'Created', 'Updated', 'Opted out'];
     const lines = [head.map(csvCell).join(',')];
     for (const r of rows) {
       const fields = JSON.parse(r.fields) as Record<string, FieldValue>;
       lines.push([
         r.email, r.name, r.company ?? '', r.title ?? '', r.phone ?? '', r.website ?? '', r.timezone ?? '', r.avatar_url ?? '', r.notes ?? '', r.stage_id ? stageName.get(r.stage_id) ?? '' : '',
         (lists.get(r.id) ?? []).map((l) => listName.get(l) ?? '').filter(Boolean).join('; '),
-        ...defs.map((d) => (fields[d.key] === undefined || fields[d.key] === null ? '' : String(fields[d.key]))), r.source, iso(r.created_at), iso(r.updated_at),
+        ...defs.map((d) => (fields[d.key] === undefined || fields[d.key] === null ? '' : String(fields[d.key]))), r.source, iso(r.created_at), iso(r.updated_at), r.opted_out_at ? 'yes' : '',
       ].map(csvCell).join(','));
     }
     return `${lines.join('\r\n')}\r\n`;
@@ -545,8 +592,8 @@ export class People extends DurableObject<PeopleEnv> {
   private routes(): void {
     const app = this.app;
     const caller = (c: Context<{ Bindings: Bindings }>) => c.env.caller!;
-    const admin = (c: Context<{ Bindings: Bindings }>) => {
-      if (!isAdmin(caller(c))) throw forbidden("only the organization's owners and admins change the stages and extra fields");
+    const admin = (c: Context<{ Bindings: Bindings }>, what = 'change the stages and extra fields') => {
+      if (!isAdmin(caller(c))) throw forbidden(`only the organization's owners and admins ${what}`);
     };
     app.onError((err) => {
       if (err instanceof ApiError) return Response.json({ error: { code: err.code, message: err.message } }, { status: err.statusCode });
@@ -651,6 +698,64 @@ export class People extends DurableObject<PeopleEnv> {
       return c.json({ changed: n });
     });
 
+    // Newsletters (§13): owners and admins compose and send; every member sees what was sent.
+    app.get('/v1/people/newsletters', (c) => c.json({ newsletters: this.newsletters(c.req.query('list') || undefined) }));
+    app.post('/v1/people/newsletters/preview', async (c) => {
+      admin(c, 'email a list');
+      const b = parse(PreviewBody, await json(c));
+      const who = caller(c);
+      const listName = b.listId ? this.listName(b.listId) : 'example';
+      const counts = b.listId ? this.audience(b.listId) : { eligible: 0, optedOut: 0 };
+      return c.json({
+        html: renderEmailHtml({ markdown: b.markdown, footer: footerFor(b.fromName ?? senderName(who), listName), footerLink: { text: 'Unsubscribe', url: `${new URL(c.req.url).origin}/v1/unsubscribe/preview` } }),
+        recipients: counts.eligible, optedOut: counts.optedOut,
+      });
+    });
+    app.post('/v1/people/newsletters/test', async (c) => {
+      admin(c, 'email a list');
+      const b = parse(TestBody, await json(c));
+      const who = caller(c);
+      const to = who.user?.email || who.account?.address || who.account?.linkedAddress;
+      if (!to) throw badRequest('your account has no address to send a test to');
+      const key = `newsletter_test:${who.account?.id}`;
+      if (Date.now() - Number(this.state(key) ?? 0) < TEST_GAP_MS) throw new ApiError(429, 'rate_limited', 'one test email every 15 seconds');
+      this.setState(key, String(Date.now()));
+      const origin = new URL(c.req.url).origin;
+      const mail = newsletterMail({ subject: `[Test] ${b.subject}`, markdown: b.markdown, fromName: b.fromName ?? senderName(who), replyTo: replyTo(who), listName: b.listId ? this.listName(b.listId) : 'example' },
+        renderMarkdown(b.markdown), to, `${origin}/v1/unsubscribe/preview`);
+      await sendMail(this.env, mail);
+      return c.json({ sentTo: to });
+    });
+    app.post('/v1/people/newsletters', async (c) => {
+      admin(c, 'email a list');
+      const b = parse(SendBody, await json(c));
+      const n = await this.startNewsletter(b, caller(c), new URL(c.req.url).origin);
+      return c.json({ newsletter: n }, 202);
+    });
+    app.get('/v1/people/newsletters/:id', (c) => c.json({ newsletter: this.newsletter(c.req.param('id'), true) }));
+    app.post('/v1/people/newsletters/:id/cancel', (c) => {
+      admin(c, 'stop a send');
+      const id = c.req.param('id');
+      this.newsletter(id);
+      this.sql.exec("UPDATE newsletter_recipients SET status = 'skipped', error = 'cancelled' WHERE newsletter_id = ? AND status = 'pending'", id);
+      this.sql.exec("UPDATE newsletters SET status = 'cancelled', finished_at = ? WHERE id = ? AND status = 'sending'", Date.now(), id);
+      this.countNewsletter(id);
+      return c.json({ newsletter: this.newsletter(id) });
+    });
+    app.post('/v1/people/newsletter-images', async (c) => {
+      admin(c, 'email a list');
+      const type = (c.req.header('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+      const ext = IMAGE_TYPES[type];
+      if (!ext) throw new ApiError(400, 'unsupported_image', 'that image type cannot be shown in an email; use PNG, JPEG, GIF or WebP');
+      const bytes = await c.req.arrayBuffer();
+      if (bytes.byteLength > IMAGE_MAX_BYTES) throw new ApiError(400, 'image_too_large', `email images are at most ${IMAGE_MAX_BYTES / 1024 / 1024} MB`);
+      if (!this.env.BLOBS) throw new ApiError(503, 'unavailable', 'image storage is not available here');
+      const org = this.state('organization_id')!;
+      const token = `${[...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join('')}.${ext}`;
+      await this.env.BLOBS.put(newsletterImageKey(org, token), bytes, { httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000, immutable' } });
+      return c.json({ url: `${new URL(c.req.url).origin}/v1/newsletter-images/${encodeURIComponent(org)}/${token}` }, 201);
+    });
+
     app.get('/v1/people', (c) => c.json(this.page(c.req.query())));
     app.post('/v1/people', async (c) => {
       const b = parse(AddPeopleBody, await json(c));
@@ -669,7 +774,7 @@ export class People extends DurableObject<PeopleEnv> {
     });
     app.get('/v1/people/:id', (c) => c.json({ person: this.person(c.req.param('id')) }));
     app.patch('/v1/people/:id', async (c) => {
-      const person = this.patch(c.req.param('id'), parse(PersonPatch, await json(c)));
+      const person = this.patch(c.req.param('id'), parse(PersonPatch, await json(c)), caller(c));
       await this.publishPeople(caller(c), { added: [], updated: [person.id], deleted: [] });
       return c.json({ person });
     });
@@ -679,6 +784,169 @@ export class People extends DurableObject<PeopleEnv> {
       await this.publishPeople(caller(c), { added: [], updated: [], deleted });
       return c.json({ ok: true });
     });
+  }
+
+  // ---- newsletters (§13) --------------------------------------------------------------------------------------------
+
+  private listName(id: string): string {
+    const r = this.sql.exec('SELECT name FROM lists WHERE id = ?', id).toArray()[0];
+    if (!r) throw notFound('list');
+    return String(r.name);
+  }
+
+  /** Who on a list can be emailed now, and how many are skipped because they opted out. */
+  private audience(listId: string): { eligible: number; optedOut: number } {
+    const r = this.sql.exec(`SELECT SUM(p.opted_out_at IS NULL) AS eligible, SUM(p.opted_out_at IS NOT NULL) AS out
+      FROM list_members m JOIN people p ON p.id = m.person_id WHERE m.list_id = ?`, listId).toArray()[0];
+    return { eligible: Number(r?.eligible ?? 0), optedOut: Number(r?.out ?? 0) };
+  }
+
+  private toNewsletter(r: Record<string, unknown>, withBody = false): NewsletterDTO {
+    const pending = Number(this.sql.exec("SELECT COUNT(*) AS n FROM newsletter_recipients WHERE newsletter_id = ? AND status = 'pending'", r.id as string).toArray()[0]?.n ?? 0);
+    return {
+      id: String(r.id), listId: String(r.list_id), listName: String(r.list_name), subject: String(r.subject), fromName: String(r.from_name),
+      status: r.status as NewsletterStatus, total: Number(r.total), sent: Number(r.sent), failed: Number(r.failed), skipped: Number(r.skipped), pending,
+      ...(r.error ? { error: String(r.error) } : {}), createdBy: (r.created_by as string | null) ?? null, createdAt: iso(Number(r.created_at)),
+      ...(r.finished_at ? { finishedAt: iso(Number(r.finished_at)) } : {}), ...(withBody ? { markdown: String(r.markdown) } : {}),
+    };
+  }
+
+  private newsletter(id: string, withBody = false): NewsletterDTO {
+    const r = this.sql.exec('SELECT * FROM newsletters WHERE id = ?', id).toArray()[0];
+    if (!r) throw notFound('newsletter');
+    return this.toNewsletter(r, withBody);
+  }
+
+  private newsletters(listId?: string): NewsletterDTO[] {
+    const rows = listId
+      ? this.sql.exec('SELECT * FROM newsletters WHERE list_id = ? ORDER BY created_at DESC LIMIT 50', listId).toArray()
+      : this.sql.exec('SELECT * FROM newsletters ORDER BY created_at DESC LIMIT 50').toArray();
+    return rows.map((r) => this.toNewsletter(r));
+  }
+
+  /** The counts of a newsletter from its recipients' rows; finished when none is pending. */
+  private countNewsletter(id: string): void {
+    const c = this.sql.exec(`SELECT SUM(status = 'sent') AS sent, SUM(status = 'failed') AS failed, SUM(status = 'skipped') AS skipped,
+      SUM(status = 'pending') AS pending FROM newsletter_recipients WHERE newsletter_id = ?`, id).toArray()[0];
+    this.sql.exec('UPDATE newsletters SET sent = ?, failed = ?, skipped = ? WHERE id = ?', Number(c?.sent ?? 0), Number(c?.failed ?? 0), Number(c?.skipped ?? 0), id);
+    if (!Number(c?.pending ?? 0)) this.sql.exec("UPDATE newsletters SET status = 'sent', error = NULL, finished_at = ? WHERE id = ? AND status = 'sending'", Date.now(), id);
+  }
+
+  /** The secret the organization's unsubscribe links are signed with, made the first time. */
+  private unsubscribeSecret(): string {
+    let s = this.state('unsubscribe_secret');
+    if (!s) { s = newSecret(); this.setState('unsubscribe_secret', s); }
+    return s;
+  }
+
+  /**
+   * Records a newsletter and one row per person on the list who has not opted out, then starts the alarm that sends
+   * them. Refused when the list was emailed a moment ago (a double click) or nobody on it can be emailed.
+   */
+  private async startNewsletter(b: { listId: string; subject: string; markdown: string; fromName?: string }, who: CallerContext, origin: string): Promise<NewsletterDTO> {
+    const listName = this.listName(b.listId);
+    const now = Date.now();
+    const recent = this.sql.exec('SELECT 1 FROM newsletters WHERE list_id = ? AND created_at > ?', b.listId, now - RESEND_GAP_MS).toArray();
+    if (recent.length) throw new ApiError(429, 'rate_limited', 'this list was emailed a moment ago; wait two minutes before sending to it again');
+    const people = this.sql.exec(`SELECT p.id, p.email, p.opted_out_at FROM list_members m JOIN people p ON p.id = m.person_id WHERE m.list_id = ?`, b.listId).toArray();
+    const eligible = people.filter((p) => p.opted_out_at === null);
+    if (!eligible.length) throw badRequest(people.length ? 'everyone on this list has opted out of email' : 'nobody is on this list yet');
+    const id = newId('n');
+    this.unsubscribeSecret();
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec(`INSERT INTO newsletters (id, list_id, list_name, subject, markdown, from_name, reply_to, base_url, status, total, skipped, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sending', ?, ?, ?, ?)`, id, b.listId, listName, b.subject, b.markdown, b.fromName ?? senderName(who), replyTo(who), origin,
+        people.length, people.length - eligible.length, who.account?.id ?? null, now);
+      for (const p of people) {
+        this.sql.exec('INSERT INTO newsletter_recipients (newsletter_id, person_id, email, status, error) VALUES (?, ?, ?, ?, ?)',
+          id, String(p.id), String(p.email), p.opted_out_at === null ? 'pending' : 'skipped', p.opted_out_at === null ? null : 'opted out');
+      }
+    });
+    await this.ctx.storage.setAlarm(now);
+    console.log(`[people] newsletter ${id} to list ${b.listId}: ${eligible.length} to send, ${people.length - eligible.length} opted out`);
+    return this.newsletter(id);
+  }
+
+  /** Sends the next batch of pending newsletter emails, then sets the alarm again while any are left. */
+  override async alarm(): Promise<void> {
+    await this.sendBatch();
+  }
+
+  /** One batch (§13): each person checked again just before their email; a hard bounce opts them out. */
+  async sendBatch(): Promise<{ sent: number; later: boolean }> {
+    const org = this.state('organization_id');
+    const rows = this.sql.exec(`SELECT r.newsletter_id, r.person_id, r.email FROM newsletter_recipients r JOIN newsletters n ON n.id = r.newsletter_id
+      WHERE r.status = 'pending' AND n.status = 'sending' ORDER BY n.created_at, r.rowid LIMIT ?`, BATCH).toArray();
+    if (!rows.length || !org) {
+      for (const n of this.sql.exec("SELECT id FROM newsletters WHERE status = 'sending'").toArray()) this.countNewsletter(String(n.id));
+      return { sent: 0, later: false };
+    }
+    const secret = this.unsubscribeSecret();
+    const bodies = new Map<string, { n: Record<string, unknown>; html: string }>();
+    const touched = new Set<string>();
+    let sent = 0, later = false;
+    for (const r of rows) {
+      const nid = String(r.newsletter_id), pid = String(r.person_id);
+      touched.add(nid);
+      let b = bodies.get(nid);
+      if (!b) {
+        const n = this.sql.exec('SELECT * FROM newsletters WHERE id = ?', nid).toArray()[0]!;
+        b = { n, html: renderMarkdown(String(n.markdown)) };
+        bodies.set(nid, b);
+      }
+      const person = this.personRow(pid);
+      if (!person || person.opted_out_at) {
+        this.sql.exec("UPDATE newsletter_recipients SET status = 'skipped', error = ?, at = ? WHERE newsletter_id = ? AND person_id = ?", person ? 'opted out' : 'deleted', Date.now(), nid, pid);
+        continue;
+      }
+      const url = unsubscribeUrl(String(b.n.base_url), org, pid, await signUnsubscribe(secret, org, pid));
+      const mail = newsletterMail({ subject: String(b.n.subject), markdown: String(b.n.markdown), fromName: String(b.n.from_name), replyTo: (b.n.reply_to as string | null) ?? null, listName: String(b.n.list_name) },
+        b.html, person.email, url);
+      try {
+        const result = await sendMail(this.env, mail);
+        if (result.permanentBounces.some((a) => a.toLowerCase() === person.email)) {
+          this.setOptOut(pid, true, 'bounce');
+          this.sql.exec("UPDATE newsletter_recipients SET status = 'failed', error = 'bounced', at = ? WHERE newsletter_id = ? AND person_id = ?", Date.now(), nid, pid);
+        } else {
+          this.sql.exec("UPDATE newsletter_recipients SET status = 'sent', error = NULL, at = ? WHERE newsletter_id = ? AND person_id = ?", Date.now(), nid, pid);
+          sent++;
+        }
+      } catch (err) {
+        if (err instanceof MailError && err.later) {
+          // Not now: the rest stay pending, and the newsletter says why it waits.
+          this.sql.exec('UPDATE newsletters SET error = ? WHERE id = ?', `Waiting: ${err.message.slice(0, 200)}`, nid);
+          later = true;
+          break;
+        }
+        this.sql.exec("UPDATE newsletter_recipients SET status = 'failed', error = ?, at = ? WHERE newsletter_id = ? AND person_id = ?", (err as Error).message.slice(0, 300), Date.now(), nid, pid);
+      }
+    }
+    for (const nid of touched) {
+      if (!later) this.sql.exec('UPDATE newsletters SET error = NULL WHERE id = ?', nid);
+      this.countNewsletter(nid);
+    }
+    const left = Number(this.sql.exec(`SELECT COUNT(*) AS n FROM newsletter_recipients r JOIN newsletters n ON n.id = r.newsletter_id
+      WHERE r.status = 'pending' AND n.status = 'sending'`).toArray()[0]?.n ?? 0);
+    if (left) await this.ctx.storage.setAlarm(Date.now() + (later ? LATER_MS : BATCH_PAUSE_MS));
+    return { sent, later };
+  }
+
+  /**
+   * The unsubscribe link (§13), from the Worker's public route: whether the signature is the person's, their address,
+   * and with `confirm` their opt-out turned on. A test email's link (`preview`) never reaches here.
+   */
+  async unsubscribe(org: string, personId: string, sig: string, confirm: boolean): Promise<{ ok: false } | { ok: true; email: string; done: boolean }> {
+    const secret = this.state('unsubscribe_secret');
+    if (!secret || this.state('organization_id') !== org || !(await verifyUnsubscribe(secret, org, personId, sig))) return { ok: false };
+    const person = this.personRow(personId);
+    if (!person) return { ok: false };
+    if (!confirm) return { ok: true, email: person.email, done: !!person.opted_out_at };
+    if (this.setOptOut(personId, true, 'unsubscribe')) {
+      console.log(`[people] ${personId} unsubscribed`);
+      await this.publish({ account: null } as unknown as CallerContext, 'people.changed', { kind: 'person', id: personId },
+        { added: [], updated: [personId], deleted: [], counts: { added: 0, updated: 1, deleted: 0 }, unsubscribed: true });
+    }
+    return { ok: true, email: person.email, done: true };
   }
 
   // ---- events (§9) --------------------------------------------------------------------------------------------------

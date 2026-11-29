@@ -259,17 +259,42 @@ its server calls `ctx.people.get / post / patch / put / delete(path, body)` with
 binding checks the ticket and the use (a read needs either, anything else `people:write`), then calls the People object
 as the caller, so the object's own rules apply. A person the app adds has `source` `app:<name>`.
 
-## 13. Later (not in this work)
+## 13. Newsletters (2026-11-29)
 
-- **Newsletter**: subscription status and consent on `list_members`, an organization-wide suppression list
-  (unsubscribed and bounced addresses), a composer in People that calls the broadcast module, an unsubscribe link and
-  a `List-Unsubscribe` header, bounce handling, and a bulk sending service (not the person's own mail account).
+Rulings (Scott): **an opt-out flag on each person**, off by default, which the unsubscribe link turns on (not a
+subscription status per list); **Cloudflare Email Service** sends (the Worker's `sendMail`, from FreeFlow's address).
+
+- **Opt-out.** A person has `optedOut` (with when and how: `unsubscribe`, `bounce`, `manual`). An opted-out person is
+  never emailed from any list. Any member may turn it on in the person panel; only an admin may turn it off again.
+  Import and export carry it.
+- **Who sends.** Owners and admins: an email to a list reaches people outside the organization in its name.
+- **Composing.** From a list's menu, *Email this list*: a subject, a From name (the sender's name by default), a
+  Markdown body with pasted images, a Preview rendered by the server (the broadcast renderer, §10.2), *Send test to me*,
+  then *Review & send*, which names how many people it will reach and how many are skipped as opted out.
+- **Sending.** The send records the newsletter and one row per recipient (the list's people who have not opted out, at
+  that moment), and an alarm sends them in batches of 25, about one batch a second. Each person is checked again just
+  before their email goes. Reply-To is the sender's address. A daily-limit or rate-limit refusal from Cloudflare pauses
+  the send and tries again later; the newsletter shows the reason.
+- **Unsubscribe.** Every email has a footer link and `List-Unsubscribe` / `List-Unsubscribe-Post` headers (RFC 8058
+  one-click) to `/v1/unsubscribe/<org>/<person>/<signature>`. The signature is an HMAC with a secret kept in the
+  organization's People store, so a link cannot be guessed or changed to another person. Opening the link shows a page
+  with a button (a link scanner's GET never unsubscribes); the button, or a mail client's one-click POST, turns the
+  person's opt-out on.
+- **Bounces.** An address Cloudflare reports as a permanent bounce turns that person's opt-out on (`bounce`).
+- **Images.** A pasted image is stored in R2 under the organization and served at `/v1/newsletter-images/<org>/<token>`
+  with no session, as a mail client fetches it.
+- **Sent emails.** Each list shows its newsletters: subject, who sent it, when, and sent / failed / skipped counts, live
+  while it sends. A send can be cancelled while it is going.
+- Not in this phase: tools for agents to send a newsletter, open and click tracking, scheduling a send for later.
+
+## 14. Later (not in this work)
+
 - **Add people from Mail**: the people you emailed who are not in People yet, to pick from.
 - **Sign-up forms** with double opt-in, and adding guests from the booking page.
 - **Activity** on a person: stage changes, notes, and their email history from Mail.
 - Limiting a list to named people (the grants are already in the store, §5).
 
-## 14. Phases
+## 15. Phases
 
 One branch and one PR against `main`, one commit for each phase.
 
@@ -284,7 +309,7 @@ One branch and one PR against `main`, one commit for each phase.
 The PR's client-impact checklist ticks web client and agent bridge. A changelog file with a `## Feature` section
 describes People and the removal of "Email everyone".
 
-## 15. Open questions
+## 16. Open questions
 
 - Should deleting a person be undone for a short time (a trash), or is it final? To start, final, with a confirm.
 - Should People's search also find people by an extra field's value?

@@ -21,7 +21,15 @@ export const DEFAULT_STAGES = ['Lead', 'Prospect', 'Customer'] as const;
 // ---- the built-in fields --------------------------------------------------------------------------------------------
 
 /** The fields every person has, as an import maps columns to them. `name` and `email` are fixed (§3.3). */
-export const BUILT_IN = ['email', 'name', 'company', 'title', 'phone', 'website', 'timezone', 'avatarUrl', 'source', 'createdAt', 'notes'] as const;
+export const BUILT_IN = ['email', 'name', 'company', 'title', 'phone', 'website', 'timezone', 'avatarUrl', 'source', 'createdAt', 'optedOut', 'notes'] as const;
+
+/** A yes or no written in a spreadsheet cell, or null when it is neither. */
+export function yesNo(s: string): boolean | null {
+  const t = s.trim().toLowerCase();
+  if (['yes', 'y', 'true', '1', 'x', 'opted out', 'unsubscribed', 'out'].includes(t)) return true;
+  if (['no', 'n', 'false', '0', '', 'subscribed', 'in'].includes(t)) return false;
+  return null;
+}
 
 /** How long a source may be: a short label (`website`, `conference`, `import`). */
 export const MAX_SOURCE = 60;
@@ -64,6 +72,7 @@ export function builtInValue(field: Exclude<BuiltIn, 'email'>, raw: string): str
     case 'timezone': return timeZone(v);
     case 'source': return v.slice(0, MAX_SOURCE) || null;
     case 'createdAt': { const ms = dateTime(v); return ms === null ? null : new Date(ms).toISOString(); }
+    case 'optedOut': { const b = yesNo(v); return b === null ? null : String(b); }
     case 'notes': return v.slice(0, 10_000);
     case 'phone': return v.slice(0, 60);
     default: return v.slice(0, 200);
@@ -75,6 +84,7 @@ const BUILT_IN_PROBLEM: Partial<Record<BuiltIn, string>> = {
   avatarUrl: 'not a web address (http or https)',
   timezone: 'not a time zone (write it as America/New_York, Europe/London or UTC)',
   createdAt: 'not a date in the past (write it as 2026-08-19 or 2026-08-19T15:05:00Z)',
+  optedOut: 'not a yes or no',
 };
 
 const Email = z.string().trim().toLowerCase().email().max(320);
@@ -186,6 +196,8 @@ export const PersonInput = z.object({
     return ms;
   }).optional(),
   notes: z.string().max(10_000).optional(),
+  /** Opted out of email (§13): true turns it on. An add or import never turns it off; a patch by an admin may. */
+  optedOut: z.boolean().optional(),
   stageId: z.string().max(40).nullable().optional(),
   fields: z.record(z.string(), z.union([z.string().max(2000), z.number(), z.null()])).optional(),
 }).strict();
@@ -285,7 +297,7 @@ const norm = (h: string) => h.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase
 
 export const BUILT_IN_LABEL: Record<Exclude<BuiltIn, 'email'>, string> = {
   name: 'Name', company: 'Company', title: 'Title', phone: 'Phone', website: 'Website', timezone: 'Timezone', avatarUrl: 'Avatar URL',
-  source: 'Source', createdAt: 'Created', notes: 'Notes',
+  source: 'Source', createdAt: 'Created', optedOut: 'Opted out', notes: 'Notes',
 };
 
 const GUESSES: [RegExp, ColumnTarget][] = [
@@ -301,6 +313,7 @@ const GUESSES: [RegExp, ColumnTarget][] = [
   [/^(avatar|avatar url|photo|photo url|picture|picture url|profile picture|profile photo|image|image url)$/, 'avatarUrl'],
   [/^(source|lead source|origin|channel|utm source|how they found us|referr?al source)$/, 'source'],
   [/^(created|created at|created on|date created|creation date|added|added on|date added|signed up|sign ?up date|signup at|user created|joined|join date|joined at|date joined)$/, 'createdAt'],
+  [/^(opted out|opt out|opted out of email|email opt out|unsubscribed|do not email|dnc)$/, 'optedOut'],
   [/^(notes?|comments?|description)$/, 'notes'],
 ];
 
@@ -416,7 +429,7 @@ export function checkMapping(raw: string[], columns: number, defs: FieldDef[]): 
   for (const t of raw) {
     if (fixed.has(t)) continue;
     if (t.startsWith('field:') && keys.has(t.slice(6))) continue;
-    return { ok: false, error: `mapping: ${t} is not a field (use email, name, company, title, phone, website, timezone, avatarUrl, source, createdAt, notes, first_name, last_name, field:<key>, new or skip)` };
+    return { ok: false, error: `mapping: ${t} is not a field (use email, name, company, title, phone, website, timezone, avatarUrl, source, createdAt, optedOut, notes, first_name, last_name, field:<key>, new or skip)` };
   }
   const once = raw.filter((t) => t !== 'new' && t !== 'skip');
   const twice = once.find((t, i) => once.indexOf(t) !== i);

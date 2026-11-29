@@ -37,7 +37,7 @@ export class Directory extends DurableObject<DirectoryEnv> {
     this.core = new DirectoryCore(ctx.storage.sql as never, {
       webUrlBase: env.WEB_URL_BASE,
       registrationEnabled: env.REGISTRATION_ENABLED !== '0',
-      send: (mail) => sendMail(env, mail),
+      send: async (mail) => { await sendMail(env, mail); },
       handoffReturnUrls: listVar(env.FLOW_HANDOFF_RETURN_URLS),
       allowedWebOrigins: listVar(env.FLOW_ALLOWED_WEB_ORIGINS),
       resolve: dohResolver(env.DNS_RESOLVER_URL || 'https://cloudflare-dns.com/dns-query'),

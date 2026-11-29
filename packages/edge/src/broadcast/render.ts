@@ -64,22 +64,32 @@ export function renderMarkdown(markdown: string): string {
 export interface EmailContent {
   markdown: string;
   footer: string;
+  /** A link after the footer (an unsubscribe link): its words and its https address. */
+  footerLink?: { text: string; url: string };
 }
 
-/** The whole email document: the rendered body on a white card, then the footer. */
-export function renderEmailHtml({ markdown, footer }: EmailContent): string {
+/** The email document around a body already rendered (renderMarkdown): the white card, then the footer and its link. */
+export function emailPage(bodyHtml: string, footer: string, footerLink?: { text: string; url: string }): string {
+  const link = footerLink && /^https?:\/\//i.test(footerLink.url)
+    ? ` <a href="${escapeHtml(footerLink.url)}" style="color:#6b7280;text-decoration:underline">${escapeHtml(footerLink.text)}</a>`
+    : '';
   return [
     '<!doctype html><html><body style="margin:0;padding:0;background:#f3f4f6">',
     '<div style="max-width:600px;margin:0 auto;padding:24px;background:#ffffff;',
     'font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Helvetica,Arial,sans-serif;color:#1f2937">',
-    renderMarkdown(markdown),
+    bodyHtml,
     '<hr style="border:0;border-top:1px solid #e5e7eb;margin:24px 0 12px">',
-    `<p style="margin:0;font-size:12px;line-height:1.5;color:#6b7280;font-style:italic">${escapeHtml(footer)}</p>`,
+    `<p style="margin:0;font-size:12px;line-height:1.5;color:#6b7280;font-style:italic">${escapeHtml(footer)}${link}</p>`,
     '</div></body></html>',
   ].join('');
 }
 
-/** The plain-text version: the Markdown as written, then the footer. */
-export function renderEmailText({ markdown, footer }: EmailContent): string {
-  return `${markdown}\n\n--\n${footer}\n`;
+/** The whole email document: the rendered body on a white card, then the footer. */
+export function renderEmailHtml({ markdown, footer, footerLink }: EmailContent): string {
+  return emailPage(renderMarkdown(markdown), footer, footerLink);
+}
+
+/** The plain-text version: the Markdown as written, then the footer and its link's address. */
+export function renderEmailText({ markdown, footer, footerLink }: EmailContent): string {
+  return `${markdown}\n\n--\n${footer}${footerLink ? `\n${footerLink.text}: ${footerLink.url}` : ''}\n`;
 }
