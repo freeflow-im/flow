@@ -3,12 +3,13 @@
 // Chat, which joins straight in. Then everyone is in a grid (a shared screen large, with people in a strip), with the
 // controls (mic, camera, share, people, chat, leave) and a side panel with People and Chat tabs (the Chat tab is Chat's
 // own page in a frame: lib/chat.ts). Any tile or shared screen can be pinned to fill the stage, with the other views in a
-// strip of small squares (lib/stage.ts). Built on the RealtimeKit core SDK with our own
+// strip of small squares (lib/stage.ts). Your own tile can shrink to a small picture-in-picture over the stage, or be
+// hidden, on your screen only (lib/selfView.ts). Built on the RealtimeKit core SDK with our own
 // layout (docs/specs/meetings.md, P2); remote audio plays from an <audio> per person.
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import RealtimeKitClient, { type RecordingState, type RTKParticipant, type RTKSelf } from '@cloudflare/realtimekit';
 import { playJoinChime } from '../lib/chime';
-import { Check, ChevronLeft, Circle, Link2, Lock, LockOpen, MessageSquare, Mic, MicOff, MonitorUp, PhoneOff, Pin, PinOff, Settings, Square, Users, Video, VideoOff, X } from 'lucide-react';
+import { Check, ChevronLeft, Circle, Eye, EyeOff, Link2, Lock, LockOpen, Maximize2, MessageSquare, Mic, MicOff, Minimize2, MonitorUp, PhoneOff, Pin, PinOff, Settings, Square, Users, Video, VideoOff, X } from 'lucide-react';
 import type { MeetingDTO, MeetingPreviewDTO } from '@flow/shared';
 import { agentIdOf, api, isGuestId, MeetApiError, meetingUrl, signInUrl } from '../api';
 import { SendAgent } from './SendAgent';
@@ -21,6 +22,7 @@ import { useMediaQuery, useResizableWidth } from '../hooks/layout';
 import { pickDevice, rememberDevice, rememberedDevices, routeToSpeaker, useDeviceLists, type DeviceChoice, type DeviceKind } from '../lib/devices';
 import { DevicePickers, TestSpeaker } from './DevicePickers';
 import { keepPin, sameView, stageLayout, type Pin as PinChoice, type View } from '../lib/stage';
+import { nearestCorner, rememberedSelfView, rememberSelfView, selfFloats, type Corner, type SelfView } from '../lib/selfView';
 
 type Client = Awaited<ReturnType<typeof RealtimeKitClient.init>>;
 type Person = RTKParticipant | RTKSelf;
@@ -175,14 +177,37 @@ export function Avatar({ person, className }: { person: Pick<Person, 'name' | 'i
   );
 }
 
-/** Where a view is drawn: a cell of the even grid, the stage's one large view, or a small square in the strip. */
-type ViewSize = 'grid' | 'main' | 'strip';
+/**
+ * Where a view is drawn: a cell of the even grid, the stage's one large view, a small square in the strip, or your own
+ * tile floating over the stage.
+ */
+type ViewSize = 'grid' | 'main' | 'strip' | 'float';
 
 const VIEW_SIZE: Record<ViewSize, string> = {
   grid: 'min-h-0 min-w-0',
   main: 'min-h-0 min-w-0 flex-1',
   strip: 'size-24 flex-none sm:size-32',
+  float: 'size-full',
 };
+
+/** A round button in a tile's corner, shown on hover or focus (always on a touch screen), like the pin button. */
+function TileButton({ label, className, onClick, children }: { label: string; className: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      className={`absolute top-2 z-10 flex size-8 cursor-pointer items-center justify-center rounded-full border-0 bg-black/55 text-white opacity-0 hover:bg-black/75 focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100 ${className}`}
+    >
+      {children}
+    </button>
+  );
+}
 
 /**
  * Pins a view to the stage, or unpins it. It shows on hover or focus (always on a touch screen, and while pinned), so the
@@ -204,8 +229,8 @@ export function PinButton({ name, pinned, onClick }: { name: string; pinned: boo
   );
 }
 
-function Tile({ person, self, speaking, size = 'grid', pinned, onPin }: { person: Person; self: boolean; speaking: boolean; size?: ViewSize; pinned?: boolean; onPin?: () => void }) {
-  const small = size === 'strip';
+function Tile({ person, self, speaking, size = 'grid', pinned, onPin, onShrink }: { person: Person; self: boolean; speaking: boolean; size?: ViewSize; pinned?: boolean; onPin?: () => void; onShrink?: () => void }) {
+  const small = size === 'strip' || size === 'float';
   const video = useRef<HTMLVideoElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const speakerId = useContext(SpeakerContext);
@@ -231,16 +256,82 @@ function Tile({ person, self, speaking, size = 'grid', pinned, onPin }: { person
       className={`group relative flex items-center justify-center overflow-hidden rounded-xl bg-[#3c4043] ${VIEW_SIZE[size]} ${speaking ? 'shadow-[inset_0_0_0_3px_#8ab4f8]' : ''}`}
     >
       {onPin && <PinButton name={label} pinned={!!pinned} onClick={onPin} />}
+      {onShrink && (
+        <TileButton label="Shrink your video" className={onPin ? 'right-12' : 'right-2'} onClick={onShrink}>
+          <Minimize2 size={16} aria-hidden="true" />
+        </TileButton>
+      )}
       {person.videoEnabled ? (
         <video ref={video} autoPlay playsInline muted className={`size-full object-cover ${self ? '-scale-x-100' : ''}`} />
       ) : (
         <Avatar person={person} className={small ? 'size-12 text-base' : 'size-20 text-3xl'} />
       )}
       {!self && <audio ref={audio} autoPlay />}
-      <span className="absolute bottom-2 left-2 flex max-w-[calc(100%-16px)] items-center gap-1.5 rounded-md bg-black/55 px-2 py-0.5 text-xs text-white">
+      <span className={`absolute left-2 flex max-w-[calc(100%-16px)] items-center gap-1.5 rounded-md bg-black/55 px-2 py-0.5 text-xs text-white ${size === 'float' ? 'bottom-1.5' : 'bottom-2'}`}>
         {!person.audioEnabled && <MicOff size={13} className="flex-none text-[#f28b82]" aria-label="Muted" />}
         <span className="truncate">{label}</span>
       </span>
+    </div>
+  );
+}
+
+const CORNER_PLACE: Record<Corner, string> = {
+  'top-left': 'left-3 top-3',
+  'top-right': 'right-3 top-3',
+  'bottom-left': 'bottom-3 left-3',
+  'bottom-right': 'bottom-3 right-3',
+};
+
+/**
+ * Your own tile, off the stage (lib/selfView.ts): a small picture-in-picture in a corner, which drags to any corner and
+ * expands back into the grid when clicked; or, hidden, just a button to show it again. Your camera keeps sending.
+ */
+function FloatingSelf({ view, children, onView, stage }: { view: SelfView; children: React.ReactNode; onView: (v: SelfView) => void; stage: React.RefObject<HTMLElement | null> }) {
+  const [drag, setDrag] = useState<{ x: number; y: number; dx: number; dy: number } | null>(null);
+  const place = CORNER_PLACE[view.corner];
+  if (view.mode === 'hidden') {
+    return (
+      <button
+        type="button"
+        onClick={() => onView({ ...view, mode: 'small' })}
+        className={`absolute z-20 flex h-9 cursor-pointer items-center gap-2 rounded-full border border-[#5f6368] bg-[#202124]/90 px-3 text-sm text-[#e8eaed] hover:bg-[#303134] ${place}`}
+      >
+        <Eye size={16} aria-hidden="true" />
+        Show self view
+      </button>
+    );
+  }
+  const moved = (d: { dx: number; dy: number }) => Math.abs(d.dx) + Math.abs(d.dy) > 4;
+  return (
+    <div
+      data-testid="self-view-float"
+      role="group"
+      aria-label="Your video (small)"
+      title="Drag to a corner, click to expand"
+      className={`group absolute z-20 h-[90px] w-[160px] cursor-grab touch-none rounded-xl shadow-[0_4px_16px_rgba(0,0,0,0.5)] active:cursor-grabbing ${place}`}
+      style={drag ? { transform: `translate(${drag.dx}px, ${drag.dy}px)` } : undefined}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setDrag({ x: e.clientX, y: e.clientY, dx: 0, dy: 0 });
+      }}
+      onPointerMove={(e) => drag && setDrag({ ...drag, dx: e.clientX - drag.x, dy: e.clientY - drag.y })}
+      onPointerCancel={() => setDrag(null)}
+      onPointerUp={(e) => {
+        if (!drag) return;
+        setDrag(null);
+        const box = stage.current?.getBoundingClientRect();
+        if (!moved(drag)) onView({ ...view, mode: 'full' });
+        else if (box) onView({ ...view, corner: nearestCorner(e.clientX - box.left, e.clientY - box.top, box.width, box.height) });
+      }}
+    >
+      {children}
+      <TileButton label="Hide self view" className="right-2 !top-1.5 !size-7" onClick={() => onView({ ...view, mode: 'hidden' })}>
+        <EyeOff size={14} aria-hidden="true" />
+      </TileButton>
+      <TileButton label="Expand your video" className="right-10 !top-1.5 !size-7" onClick={() => onView({ ...view, mode: 'full' })}>
+        <Maximize2 size={14} aria-hidden="true" />
+      </TileButton>
     </div>
   );
 }
@@ -353,8 +444,6 @@ function InRoom({ client, info, replaces, onLeft }: { client: Client; info: Room
   const everyone: Person[] = [self, ...others];
   const speaker = client.participants.lastActiveSpeaker;
   const presenter = everyone.find((p) => p.screenShareEnabled);
-  const cols = everyone.length <= 1 ? 1 : everyone.length <= 4 ? 2 : everyone.length <= 9 ? 3 : 4;
-  const rows = Math.ceil(everyone.length / cols);
   // The view this person pinned to the stage (lib/stage.ts): it follows someone who rejoins and is dropped when they leave.
   const [chosenPin, setPin] = useState<PinChoice>(null);
   const ids = everyone.map((p) => p.id);
@@ -363,11 +452,26 @@ function InRoom({ client, info, replaces, onLeft }: { client: Client; info: Room
   useEffect(() => {
     if (pin !== chosenPin) setPin(pin);
   }, [pin, chosenPin]);
-  const layout = stageLayout(ids, presenterId, pin);
+  // How you see your own tile (lib/selfView.ts): on the stage, or floating small or hidden. Only on this screen.
+  const [selfView, setSelfViewState] = useState<SelfView>(rememberedSelfView);
+  const setSelfView = (v: SelfView) => {
+    setSelfViewState(v);
+    rememberSelfView(v);
+  };
+  const floating = selfFloats(selfView.mode, ids, self.id, presenterId);
+  const stageRef = useRef<HTMLElement>(null);
+  const layout = stageLayout(ids, presenterId, pin, floating ? self.id : null);
+  const gridCount = layout.kind === 'grid' ? layout.people.length : 0;
+  const cols = gridCount <= 1 ? 1 : gridCount <= 4 ? 2 : gridCount <= 9 ? 3 : 4;
+  const rows = Math.max(1, Math.ceil(gridCount / cols));
   const togglePin = (v: View) => setPin((cur) => (sameView(cur, v) ? null : v));
   const byId = new Map(everyone.map((p) => [p.id, p]));
   // Pinning only means something with someone else in the room, or a screen shared.
   const pinnable = everyone.length > 1 || !!presenter;
+  const shrinkSelf = () => {
+    if (sameView(pin, { kind: 'person', id: self.id })) setPin(null);
+    setSelfView({ ...selfView, mode: 'small' });
+  };
   const drawView = (v: View, size: ViewSize) => {
     const p = byId.get(v.id)!;
     const pinned = sameView(pin, v);
@@ -380,7 +484,8 @@ function InRoom({ client, info, replaces, onLeft }: { client: Client; info: Room
         speaking={p.id === speaker && p.audioEnabled}
         size={size}
         pinned={pinned}
-        onPin={pinnable ? () => togglePin(v) : undefined}
+        onPin={pinnable && size !== 'float' ? () => togglePin(v) : undefined}
+        onShrink={p === self && pinnable && size !== 'float' ? shrinkSelf : undefined}
       />
     );
   };
@@ -494,7 +599,7 @@ function InRoom({ client, info, replaces, onLeft }: { client: Client; info: Room
       )}
 
       <div className="flex min-h-0 flex-1 gap-3 px-3 pb-3">
-        <section className="flex min-w-0 flex-1 flex-col gap-2.5" aria-label="People in the meeting">
+        <section ref={stageRef} className="relative flex min-w-0 flex-1 flex-col gap-2.5" aria-label="People in the meeting">
           {layout.kind === 'focus' ? (
             // One view (the pinned one, else a shared screen) fills the stage; the others are small squares under it.
             <>
@@ -510,6 +615,11 @@ function InRoom({ client, info, replaces, onLeft }: { client: Client; info: Room
             <div className="grid min-h-0 flex-1 gap-2.5" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
               {layout.people.map((id) => drawView({ kind: 'person', id }, 'grid'))}
             </div>
+          )}
+          {floating && (
+            <FloatingSelf view={selfView} onView={setSelfView} stage={stageRef}>
+              {drawView({ kind: 'person', id: self.id }, 'float')}
+            </FloatingSelf>
           )}
         </section>
 
