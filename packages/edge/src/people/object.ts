@@ -321,7 +321,7 @@ export class People extends DurableObject<PeopleEnv> {
           this.sql.exec(
             'INSERT INTO people (id, email, name, company, title, phone, website, timezone, avatar_url, notes, stage_id, fields, source, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             id, p.email, p.name ?? '', p.company || null, p.title || null, p.phone || null, p.website || null, p.timezone || null, p.avatarUrl || null,
-            p.notes || null, stage ?? null, JSON.stringify(fields), source, by, now, now,
+            p.notes || null, stage ?? null, JSON.stringify(fields), p.source || source, by, p.createdAt ?? now, now,
           );
           known.set(p.email, this.personRow(id)!);
           change.added.push(id);
@@ -331,10 +331,10 @@ export class People extends DurableObject<PeopleEnv> {
           for (const [k, v] of Object.entries(p.fields)) if (v !== null) fields[k] = v;
           const keep = (v: string | undefined, old: string | null) => (v ? v : old);
           this.sql.exec(
-            'UPDATE people SET name = ?, company = ?, title = ?, phone = ?, website = ?, timezone = ?, avatar_url = ?, notes = ?, stage_id = ?, fields = ?, updated_at = ? WHERE id = ?',
+            'UPDATE people SET name = ?, company = ?, title = ?, phone = ?, website = ?, timezone = ?, avatar_url = ?, notes = ?, stage_id = ?, fields = ?, source = ?, created_at = ?, updated_at = ? WHERE id = ?',
             p.name || had.name, keep(p.company, had.company), keep(p.title, had.title), keep(p.phone, had.phone),
             keep(p.website, had.website), keep(p.timezone, had.timezone), keep(p.avatarUrl, had.avatar_url), keep(p.notes, had.notes),
-            stage !== undefined ? stage : had.stage_id, JSON.stringify(fields), now, had.id,
+            stage !== undefined ? stage : had.stage_id, JSON.stringify(fields), p.source || had.source, p.createdAt ?? had.created_at, now, had.id,
           );
           if (!change.updated.includes(had.id) && !change.added.includes(had.id)) change.updated.push(had.id);
           if (!change.ids.includes(had.id)) change.ids.push(had.id);
@@ -394,10 +394,11 @@ export class People extends DurableObject<PeopleEnv> {
     // In a patch, an empty string clears the value (unlike an import, §8.4).
     const set = (v: string | undefined, old: string | null) => (v === undefined ? old : v || null);
     this.sql.exec(
-      'UPDATE people SET email = ?, name = ?, company = ?, title = ?, phone = ?, website = ?, timezone = ?, avatar_url = ?, notes = ?, stage_id = ?, fields = ?, updated_at = ? WHERE id = ?',
+      'UPDATE people SET email = ?, name = ?, company = ?, title = ?, phone = ?, website = ?, timezone = ?, avatar_url = ?, notes = ?, stage_id = ?, fields = ?, source = ?, created_at = ?, updated_at = ? WHERE id = ?',
       b.email ?? had.email, b.name ?? had.name, set(b.company, had.company), set(b.title, had.title), set(b.phone, had.phone),
       set(b.website, had.website), set(b.timezone, had.timezone), set(b.avatarUrl, had.avatar_url), set(b.notes, had.notes),
-      b.stageId !== undefined ? b.stageId : had.stage_id, JSON.stringify(fields), Date.now(), id,
+      // A source is never empty: an empty one keeps what is there.
+      b.stageId !== undefined ? b.stageId : had.stage_id, JSON.stringify(fields), b.source || had.source, b.createdAt ?? had.created_at, Date.now(), id,
     );
     return this.person(id);
   }
@@ -450,7 +451,8 @@ export class People extends DurableObject<PeopleEnv> {
       listId = newId('l');
       this.sql.exec('INSERT INTO lists (id, name, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', listId, input.newListName, caller.account?.id ?? null, now, now);
     }
-    const inputs: PersonInput[] = plan.rows.map((r) => ({ email: r.email, ...r.values, fields: r.fields }));
+    // A created date comes from the file as an ISO time (builtInValue); the store keeps epoch ms.
+    const inputs: PersonInput[] = plan.rows.map(({ email, values: { createdAt, ...values }, fields }) => ({ email, ...values, ...(createdAt ? { createdAt: Date.parse(createdAt) } : {}), fields }));
     const change = this.upsert(inputs, caller, sourceOf(caller, 'import'), { ...(listId ? { listId } : {}), ...(input.stageId ? { stageId: input.stageId } : {}), stageFor: input.stageFor ?? 'new' });
     const done: ImportReport = { ...report, added: change.added.length, updated: change.updated.length, ...(listId ? { listId } : {}), at: iso(now) };
     this.setState('last_import', JSON.stringify(done));
@@ -466,14 +468,14 @@ export class People extends DurableObject<PeopleEnv> {
       ? this.sql.exec('SELECT * FROM people WHERE id IN (SELECT person_id FROM list_members WHERE list_id = ?) ORDER BY name COLLATE NOCASE, id', listId)
       : this.sql.exec('SELECT * FROM people ORDER BY name COLLATE NOCASE, id')).toArray() as unknown as PersonRow[];
     const lists = this.listsOf(rows.map((r) => r.id));
-    const head = ['Email', 'Name', 'Company', 'Title', 'Phone', 'Website', 'Timezone', 'Avatar URL', 'Notes', 'Stage', 'Lists', ...defs.map((d) => d.label), 'Added'];
+    const head = ['Email', 'Name', 'Company', 'Title', 'Phone', 'Website', 'Timezone', 'Avatar URL', 'Notes', 'Stage', 'Lists', ...defs.map((d) => d.label), 'Source', 'Created', 'Updated'];
     const lines = [head.map(csvCell).join(',')];
     for (const r of rows) {
       const fields = JSON.parse(r.fields) as Record<string, FieldValue>;
       lines.push([
         r.email, r.name, r.company ?? '', r.title ?? '', r.phone ?? '', r.website ?? '', r.timezone ?? '', r.avatar_url ?? '', r.notes ?? '', r.stage_id ? stageName.get(r.stage_id) ?? '' : '',
         (lists.get(r.id) ?? []).map((l) => listName.get(l) ?? '').filter(Boolean).join('; '),
-        ...defs.map((d) => (fields[d.key] === undefined || fields[d.key] === null ? '' : String(fields[d.key]))), iso(r.created_at).slice(0, 10),
+        ...defs.map((d) => (fields[d.key] === undefined || fields[d.key] === null ? '' : String(fields[d.key]))), r.source, iso(r.created_at), iso(r.updated_at),
       ].map(csvCell).join(','));
     }
     return `${lines.join('\r\n')}\r\n`;

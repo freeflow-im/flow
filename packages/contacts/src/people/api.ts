@@ -63,6 +63,10 @@ export interface PersonPatch {
   website?: string;
   timezone?: string;
   avatarUrl?: string;
+  /** Where they came from, in a word or two; an empty one keeps what is there. */
+  source?: string;
+  /** When they were first known: a date (YYYY-MM-DD) or an ISO time. */
+  createdAt?: string;
   notes?: string;
   stageId?: string | null;
   fields?: Record<string, FieldValue>;

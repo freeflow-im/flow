@@ -53,6 +53,7 @@ const out = (ctx: AppToolContext, p: PersonDTO, c: { stages: StageDTO[]; lists: 
   stage: p.stageId ? c.stages.find((s) => s.id === p.stageId)?.name ?? null : null,
   lists: p.lists.map((l) => c.lists.find((x) => x.id === l)?.name ?? l),
   ...(Object.keys(p.fields).length ? { fields: p.fields } : {}),
+  source: p.source, created_at: p.createdAt, updated_at: p.updatedAt,
   url: `${ctx.origin}/contacts/?person=${encodeURIComponent(p.id)}`,
 });
 
@@ -65,6 +66,8 @@ const PersonShape = z.object({
   website: z.string().max(2000).optional().describe('Their website (example.com or a full address).'),
   timezone: z.string().max(64).optional().describe('Their time zone, as an IANA name: America/New_York, Europe/London, UTC.'),
   avatar_url: z.string().max(2000).optional().describe('The address of their picture (http or https).'),
+  source: z.string().max(60).optional().describe('Where they came from, in a word or two (website, conference, referral). Left out: how they were added.'),
+  created_at: z.string().max(40).optional().describe('When they were first known, for people from another system: a date (2026-08-19) or an ISO time. Left out: now.'),
   notes: z.string().max(10_000).optional().describe('Notes about them.'),
   fields: z.record(z.string(), z.union([z.string(), z.number(), z.null()])).optional().describe('Values of the organization\'s extra fields, by key (list_people_lists).'),
 });
@@ -147,7 +150,9 @@ export const PEOPLE_TOOLS: PeopleTool[] = [
     async run(ctx, input) {
       const c = await catalog(ctx);
       const r = await call<{ added: PersonDTO[]; updated: PersonDTO[] }>(ctx, 'POST', '', {
-        people: (input.people as Record<string, unknown>[]).map(({ avatar_url, ...p }) => ({ ...p, ...(avatar_url !== undefined ? { avatarUrl: avatar_url } : {}) })),
+        people: (input.people as Record<string, unknown>[]).map(({ avatar_url, created_at, ...p }) => ({
+          ...p, ...(avatar_url !== undefined ? { avatarUrl: avatar_url } : {}), ...(created_at !== undefined ? { createdAt: created_at } : {}),
+        })),
         ...(input.list ? { listId: find(c.lists, 'list', input.list).id } : {}),
         ...(input.stage ? { stageId: find(c.stages, 'stage', input.stage).id } : {}),
       });
@@ -169,6 +174,8 @@ export const PEOPLE_TOOLS: PeopleTool[] = [
       website: z.string().max(2000).optional().describe('Their website.'),
       timezone: z.string().max(64).optional().describe('Their time zone, as an IANA name.'),
       avatar_url: z.string().max(2000).optional().describe('The address of their picture.'),
+      source: z.string().max(60).optional().describe('Where they came from, in a word or two.'),
+      created_at: z.string().max(40).optional().describe('When they were first known: a date or an ISO time.'),
       notes: z.string().max(10_000).optional(),
       stage: z.string().max(60).optional().describe('Their stage: its name or id, or "none".'),
       fields: z.record(z.string(), z.union([z.string(), z.number(), z.null()])).optional().describe('Extra field values by key.'),
@@ -177,8 +184,8 @@ export const PEOPLE_TOOLS: PeopleTool[] = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     async run(ctx, input) {
       const c = await catalog(ctx);
-      const { id, stage, avatar_url, ...rest } = input;
-      const body: Record<string, unknown> = { ...rest, ...(avatar_url !== undefined ? { avatarUrl: avatar_url } : {}) };
+      const { id, stage, avatar_url, created_at, ...rest } = input;
+      const body: Record<string, unknown> = { ...rest, ...(avatar_url !== undefined ? { avatarUrl: avatar_url } : {}), ...(created_at !== undefined ? { createdAt: created_at } : {}) };
       if (stage !== undefined) body.stageId = String(stage).toLowerCase() === 'none' ? null : find(c.stages, 'stage', stage).id;
       const { person } = await call<{ person: PersonDTO }>(ctx, 'PATCH', `/${encodeURIComponent(String(id))}`, body);
       return { person: out(ctx, person, c) };
@@ -235,7 +242,7 @@ export const PEOPLE_TOOLS: PeopleTool[] = [
     description: "Imports people into the organization's People from the text of a CSV file (the first row names the columns; at most 10,000 rows). Columns are matched to fields by their names unless mapping is given; an email column is required; a known email updates that person, and empty cells never clear a value. Columns that match no field become new text fields. Set preview to see what it would do without writing. Read a file first (read_file) to get its text. Only when the user asks.",
     shape: {
       csv: z.string().min(1).max(5 * 1024 * 1024).describe('The CSV file\'s text.'),
-      mapping: z.array(z.string().max(60)).max(200).optional().describe('One target per column, in order: email, name, company, title, phone, website, timezone, avatarUrl, notes, first_name, last_name, field:<key>, new or skip.'),
+      mapping: z.array(z.string().max(60)).max(200).optional().describe('One target per column, in order: email, name, company, title, phone, website, timezone, avatarUrl, source, createdAt, notes, first_name, last_name, field:<key>, new or skip.'),
       list: z.string().max(120).optional().describe('An existing list to put everyone on: its name or id.'),
       new_list_name: z.string().max(120).optional().describe('Or a new list to make and put everyone on.'),
       stage: z.string().max(60).optional().describe('A stage to give: its name or id.'),

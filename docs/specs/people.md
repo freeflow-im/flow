@@ -43,7 +43,8 @@ One SQLite store for each organization (§4). Ids are opaque.
 There is no default list. A person can be on no list at all: "All people" is the people table without a list filter,
 not a list, and deleting a list never deletes its people.
 
-`source` says how the person was added: `manual`, `import`, `agent`, `app:<name>`, and later `mail`, `booking`, `form`.
+`source` is free text of up to 60 characters (`website`, `conference`) that the API, import, tools and the panel can set.
+When it is left out, it says how the person was added: `manual`, `import`, `agent`, `app:<name>`, and later `mail`, `booking`, `form`.
 
 ### 3.2 Stages
 
@@ -59,6 +60,8 @@ not a list, and deleting a list never deletes its people.
 - Name and email are fixed. Company, title, phone, website, timezone, avatar URL and notes are built in, because
   almost every list has them. A website without a scheme gets https; a timezone is an IANA name (`America/New_York`,
   `UTC`); an avatar URL is an http or https address.
+- `created_at` can be set (a date or an ISO time, never in the future), so an import keeps the date from another system;
+  `updated_at` is always the time of the last change in People.
 - Any other column is an **extra field**, defined once for the organization: a `key`, a label, and a type: `text`,
   `number`, `date`, `url` or `choice` (with its options).
 - A person's values are kept in `people.fields` as JSON, keyed by `key`. A value is checked against the field's type when

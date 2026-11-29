@@ -5,7 +5,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, MoreHorizontal, Plus, Settings, Trash2, Upload, UserRound, X } from 'lucide-react';
 import { peopleApi, type FieldDef, type Person, type PersonPatch, type PeopleList, type Stage } from './api';
-import { addedLine, showValue, stageName } from './lib';
+import { addedLine, showValue, sourceLabel, stageName } from './lib';
 import { ImportDialog } from './ImportDialog';
 import { SettingsDialog } from './SettingsDialog';
 
@@ -375,6 +375,8 @@ function PersonPanel({ id, stages, lists, fields, nameOf, onClose, onChanged, on
           ) : (
             <Editable key={f.key} label={f.label} type={f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : f.type === 'url' ? 'url' : 'text'} value={showValue(p.fields[f.key])} onSave={(v) => save.mutate({ fields: { [f.key]: v || null } })} />
           ))}
+          <Editable label="Source" value={sourceLabel(p.source)} onSave={(v) => v && save.mutate({ source: v })} hint="Where they came from: website, conference, referral…" />
+          <Editable label="Created" type="date" value={p.createdAt.slice(0, 10)} onSave={(v) => v && save.mutate({ createdAt: v })} />
           <Editable label="Notes" multiline value={p.notes ?? ''} onSave={(v) => save.mutate({ notes: v })} />
           <div className="pt-2">
             <span className="text-xs text-muted">Lists</span>

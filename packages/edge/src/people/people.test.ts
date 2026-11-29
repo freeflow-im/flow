@@ -205,9 +205,9 @@ describe('People object', () => {
     const { call, published } = world();
     const [lead] = (await call<{ stages: StageDTO[] }>(MEMBER, 'GET', '/v1/people/stages')).j.stages;
     await call(MEMBER, 'POST', '/v1/people', { email: 'known@x.test', name: 'Known', company: 'Old Co' });
-    const csv = 'Email,Name,Company,Source\nknown@x.test,,New Co,Fair\nnew@x.test,New Person,,Web\nbroken,,,\n';
+    const csv = 'Email,Name,Company,Booth\nknown@x.test,,New Co,Fair\nnew@x.test,New Person,,Web\nbroken,,,\n';
     const pre = await call<ImportReport>(MEMBER, 'POST', '/v1/people/import/preview', { csv, newListName: 'Fair 2026', stageId: lead!.id });
-    expect(pre.j).toMatchObject({ added: 1, updated: 1, skipped: 1, bad: [{ row: 4, reason: 'not an email address: broken' }], newFields: [{ header: 'Source', key: 'source' }] });
+    expect(pre.j).toMatchObject({ added: 1, updated: 1, skipped: 1, bad: [{ row: 4, reason: 'not an email address: broken' }], newFields: [{ header: 'Booth', key: 'booth' }] });
     expect(pre.j.columns.map((c) => c.target)).toEqual(['email', 'name', 'company', 'new']);
     expect((await call<{ total: number }>(MEMBER, 'GET', '/v1/people')).j.total).toBe(1);
     published.length = 0;
@@ -215,8 +215,8 @@ describe('People object', () => {
     expect(done.j).toMatchObject({ added: 1, updated: 1, skipped: 1 });
     const all = (await call<{ people: PersonDTO[] }>(MEMBER, 'GET', '/v1/people')).j.people;
     expect(all.map((p) => [p.email, p.name, p.company, p.stageId, p.fields, p.lists, p.source])).toEqual([
-      ['known@x.test', 'Known', 'New Co', null, { source: 'Fair' }, [done.j.listId], 'manual'],
-      ['new@x.test', 'New Person', undefined, lead!.id, { source: 'Web' }, [done.j.listId], 'import'],
+      ['known@x.test', 'Known', 'New Co', null, { booth: 'Fair' }, [done.j.listId], 'manual'],
+      ['new@x.test', 'New Person', undefined, lead!.id, { booth: 'Web' }, [done.j.listId], 'import'],
     ]);
     expect(published.map((e) => e.type)).toEqual(['people.changed', 'people.lists.changed']);
     expect((await call<{ report: ImportReport }>(MEMBER, 'GET', '/v1/people/import/last')).j.report).toMatchObject({ added: 1, updated: 1 });
@@ -238,7 +238,7 @@ describe('People object', () => {
     const all = await call(MEMBER, 'GET', '/v1/people/export');
     expect(all.headers.get('content-type')).toContain('text/csv');
     const lines = all.text.trim().split('\r\n');
-    expect(lines[0]).toBe('Email,Name,Company,Title,Phone,Website,Timezone,Avatar URL,Notes,Stage,Lists,Added');
+    expect(lines[0]).toBe('Email,Name,Company,Title,Phone,Website,Timezone,Avatar URL,Notes,Stage,Lists,Source,Created,Updated');
     expect(lines[1]).toMatch(/^b@x\.test,'=cmd,/);
     expect(lines[2]).toMatch(/^a@x\.test,"Lee, Ann",,,,,,,,,VIP,/);
     const vip = await call(MEMBER, 'GET', `/v1/people/export?list=${list.id}`);
@@ -267,8 +267,39 @@ describe('People object', () => {
     const [p] = (await call<{ people: PersonDTO[] }>(MEMBER, 'GET', '/v1/people')).j.people;
     expect(p).toMatchObject({ name: 'Abdullah', avatarUrl: 'https://app.test/v1/avatars/1', timezone: 'UTC', website: 'https://ab.dev/' });
     const out = (await call(MEMBER, 'GET', '/v1/people/export')).text.split('\r\n');
-    expect(out[0]).toBe('Email,Name,Company,Title,Phone,Website,Timezone,Avatar URL,Notes,Stage,Lists,Added');
+    expect(out[0]).toBe('Email,Name,Company,Title,Phone,Website,Timezone,Avatar URL,Notes,Stage,Lists,Source,Created,Updated');
     expect(out[1]).toMatch(/^ab@x\.test,Abdullah,,,,https:\/\/ab\.dev\/,UTC,https:\/\/app\.test\/v1\/avatars\/1,/);
+  });
+
+  it('takes a free-text source and a created date, and keeps its own when they are left out', async () => {
+    const { call } = world();
+    const a = (await call<{ person: PersonDTO }>(MEMBER, 'POST', '/v1/people', { email: 'a@x.test', source: 'website', createdAt: '2026-08-19T15:05:01.284Z' })).j.person;
+    expect(a).toMatchObject({ source: 'website', createdAt: '2026-08-19T15:05:01.284Z' });
+    expect(Date.parse(a.updatedAt)).toBeGreaterThan(Date.parse(a.createdAt));
+    const b = (await call<{ person: PersonDTO }>(MEMBER, 'POST', '/v1/people', { email: 'b@x.test' })).j.person;
+    expect(b.source).toBe('manual');
+    expect((await call(MEMBER, 'POST', '/v1/people', { email: 'c@x.test', createdAt: '2999-01-01' })).s).toBe(400);
+    expect((await call(MEMBER, 'POST', '/v1/people', { email: 'c@x.test', createdAt: 'last tuesday' })).s).toBe(400);
+    const p = (await call<{ person: PersonDTO }>(MEMBER, 'PATCH', `/v1/people/${a.id}`, { source: 'conference', createdAt: '2026-07-30' })).j.person;
+    expect(p).toMatchObject({ source: 'conference', createdAt: '2026-07-30T00:00:00.000Z' });
+    expect((await call<{ person: PersonDTO }>(MEMBER, 'PATCH', `/v1/people/${a.id}`, { source: '' })).j.person.source).toBe('conference');
+  });
+
+  it('imports a source and a created date from a user list, and exports them with the change time', async () => {
+    const { call } = world();
+    const csv = 'email,displayName,userCreated,source\nab@x.test,Abdullah,2026-08-19T15:05:01.284Z,\nra@x.test,Rayan,7/30/2026,website\nzz@x.test,Zed,soon,\n';
+    const pre = await call<ImportReport>(MEMBER, 'POST', '/v1/people/import/preview', { csv });
+    expect(pre.j.columns.map((c) => c.target)).toEqual(['email', 'name', 'createdAt', 'source']);
+    expect(pre.j.bad).toEqual([{ row: 4, reason: 'Created: not a date in the past (write it as 2026-08-19 or 2026-08-19T15:05:00Z)' }]);
+    await call(MEMBER, 'POST', '/v1/people/import', { csv });
+    const all = (await call<{ people: PersonDTO[] }>(MEMBER, 'GET', '/v1/people?sort=created')).j.people;
+    expect(all.map((p) => [p.name, p.source, p.createdAt])).toEqual([
+      ['Rayan', 'website', '2026-07-30T00:00:00.000Z'],
+      ['Abdullah', 'import', '2026-08-19T15:05:01.284Z'],
+    ]);
+    const out = (await call(MEMBER, 'GET', '/v1/people/export')).text.split('\r\n');
+    expect(out[0]).toBe('Email,Name,Company,Title,Phone,Website,Timezone,Avatar URL,Notes,Stage,Lists,Source,Created,Updated');
+    expect(out[1]).toMatch(/^ab@x\.test,Abdullah,.*,import,2026-08-19T15:05:01\.284Z,\d{4}-\d{2}-\d{2}T/);
   });
 
   it('adds the new columns to a store made before them', async () => {
@@ -302,7 +333,7 @@ describe('People object', () => {
     const run = (name: string, input: Record<string, unknown>) => runnerOf('mcp', name)!.run({ apps } as never, input) as Promise<Record<string, any>>;
     await run('create_people_list', { name: 'Fair 2026' });
     const added = await run('add_people', { people: [{ email: 'ann@x.test', name: 'Ann', company: 'Acme' }], list: 'fair 2026', stage: 'Lead' });
-    expect(added.added).toEqual([{ id: expect.any(String), email: 'ann@x.test', name: 'Ann', company: 'Acme', stage: 'Lead', lists: ['Fair 2026'], url: expect.stringMatching(/^https:\/\/app\.example\/contacts\/\?person=p_/) }]);
+    expect(added.added).toEqual([{ id: expect.any(String), email: 'ann@x.test', name: 'Ann', company: 'Acme', stage: 'Lead', lists: ['Fair 2026'], source: 'manual', created_at: expect.any(String), updated_at: expect.any(String), url: expect.stringMatching(/^https:\/\/app\.example\/contacts\/\?person=p_/) }]);
     const id = added.added[0].id as string;
     expect((await run('update_person', { id, stage: 'Customer' })).person.stage).toBe('Customer');
     expect((await run('list_people', { stage: 'customer' })).people.map((p: { email: string }) => p.email)).toEqual(['ann@x.test']);
