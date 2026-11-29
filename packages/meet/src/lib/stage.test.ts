@@ -31,6 +31,30 @@ describe('stageLayout', () => {
   });
 });
 
+describe('stageLayout with the self view floating', () => {
+  it('gives the other person the whole stage when two are in the room', () => {
+    expect(stageLayout(['me', 'a'], null, null, 'me')).toEqual({ kind: 'grid', people: ['a'] });
+  });
+
+  it('leaves the viewer out of the grid with more people', () => {
+    expect(stageLayout(['me', 'a', 'b'], null, null, 'me')).toEqual({ kind: 'grid', people: ['a', 'b'] });
+  });
+
+  it('leaves the viewer out of the strip under a shared screen or a pin', () => {
+    expect(stageLayout(['me', 'a'], 'a', null, 'me')).toEqual({ kind: 'focus', main: screen('a'), strip: [person('a')] });
+    expect(stageLayout(['me', 'a', 'b'], 'a', person('b'), 'me')).toEqual({ kind: 'focus', main: person('b'), strip: [screen('a'), person('a')] });
+  });
+
+  it('still shows the viewer’s own shared screen', () => {
+    expect(stageLayout(['me', 'a'], 'me', null, 'me')).toEqual({ kind: 'focus', main: screen('me'), strip: [person('a')] });
+    expect(stageLayout(['me'], 'me', null, 'me')).toEqual({ kind: 'focus', main: screen('me'), strip: [] });
+  });
+
+  it('ignores a pin on the viewer while they float', () => {
+    expect(stageLayout(['me', 'a', 'b'], null, person('me'), 'me')).toEqual({ kind: 'grid', people: ['a', 'b'] });
+  });
+});
+
 describe('keepPin', () => {
   const none = new Map<string, string>();
 
