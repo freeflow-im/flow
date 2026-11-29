@@ -3,11 +3,14 @@
 // edited in place. Add person, Import (ImportDialog) and, for admins, Settings (stages and extra fields).
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, MoreHorizontal, Plus, Settings, Trash2, Upload, UserRound, X } from 'lucide-react';
+import { Download, Mail, MoreHorizontal, Plus, Settings, Trash2, Upload, UserRound, X } from 'lucide-react';
 import { peopleApi, type FieldDef, type Person, type PersonPatch, type PeopleList, type Stage } from './api';
 import { addedLine, showValue, sourceLabel, stageName } from './lib';
 import { ImportDialog } from './ImportDialog';
 import { SettingsDialog } from './SettingsDialog';
+import { NewsletterComposer } from './NewsletterComposer';
+import { SentEmails } from './SentEmails';
+import { suite } from '../suite';
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const SORTS = [
@@ -39,6 +42,9 @@ export function PeopleView({ org, isAdmin, q, onQuery, list, person, onOpen, nam
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const [sentOpen, setSentOpen] = useState(false);
+  const me = useQuery({ queryKey: ['suite', 'me'], queryFn: suite.me });
 
   const lists = useQuery({ queryKey: ['people', org, 'lists'], queryFn: peopleApi.lists });
   const stages = useQuery({ queryKey: ['people', org, 'stages'], queryFn: peopleApi.stages });
@@ -105,7 +111,21 @@ export function PeopleView({ org, isAdmin, q, onQuery, list, person, onOpen, nam
         <div className="flex flex-wrap items-center gap-2 border-b border-hairline px-4 py-2">
           <h1 className="mr-2 truncate text-base font-semibold" data-testid="people-title">{shownList ? shownList.name : 'All people'}</h1>
           <span className="text-xs text-muted">{total} {total === 1 ? 'person' : 'people'}</span>
-          {shownList && <ListMenu list={shownList} onDone={(gone) => { void refresh(); if (gone) onOpen({ list: null, person: null }); }} onError={setNotice} />}
+          {shownList && (
+            <ListMenu
+              list={shownList}
+              isAdmin={isAdmin}
+              onEmail={() => setComposing(true)}
+              onSent={() => setSentOpen(true)}
+              onDone={(gone) => { void refresh(); if (gone) onOpen({ list: null, person: null }); }}
+              onError={setNotice}
+            />
+          )}
+          {shownList && isAdmin && (
+            <button className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-sm hover:bg-hover" onClick={() => setComposing(true)} data-testid="people-email-list">
+              <Mail className="size-4" /> Email this list
+            </button>
+          )}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <input className="w-56 rounded-md border border-border bg-white px-2 py-1 text-sm" placeholder="Search people" value={q} onChange={(e) => onQuery(e.target.value)} data-testid="people-search" />
             <select className="rounded-md border border-border bg-white px-2 py-1 text-sm" value={stage} onChange={(e) => setStage(e.target.value)} aria-label="Stage" data-testid="people-stage-filter">
@@ -186,7 +206,10 @@ export function PeopleView({ org, isAdmin, q, onQuery, list, person, onOpen, nam
                         <span className="truncate">{p.name || <span className="text-faint">—</span>}</span>
                       </span>
                     </td>
-                    <td className="max-w-56 truncate px-2 py-1.5 text-muted">{p.email}</td>
+                    <td className="max-w-56 truncate px-2 py-1.5 text-muted">
+                      {p.email}
+                      {p.optedOut && <span className="ml-1.5 rounded bg-track px-1.5 py-0.5 text-[11px] text-muted" title="Opted out of email">opted out</span>}
+                    </td>
                     <td className="max-w-40 truncate px-2 py-1.5">{p.company ?? ''}</td>
                     <td className="px-2 py-1.5"><StageBadge stages={stageList} id={p.stageId} /></td>
                     <td className="whitespace-nowrap px-2 py-1.5 text-xs text-muted">{new Date(p.updatedAt).toLocaleDateString()}</td>
@@ -208,6 +231,7 @@ export function PeopleView({ org, isAdmin, q, onQuery, list, person, onOpen, nam
 
       {person && (
         <PersonPanel
+          isAdmin={isAdmin}
           key={person}
           id={person}
           stages={stageList}
@@ -239,6 +263,15 @@ export function PeopleView({ org, isAdmin, q, onQuery, list, person, onOpen, nam
         />
       )}
       {settings && <SettingsDialog stages={stageList} fields={fields.data ?? []} onClose={() => setSettings(false)} onSaved={() => void refresh()} />}
+      {composing && shownList && (
+        <NewsletterComposer
+          list={shownList}
+          defaultFrom={me.data?.displayName ?? ''}
+          onClose={() => setComposing(false)}
+          onSent={() => { setComposing(false); setSentOpen(true); }}
+        />
+      )}
+      {sentOpen && shownList && <SentEmails list={shownList} org={org} isAdmin={isAdmin} nameOf={nameOf} onClose={() => setSentOpen(false)} />}
     </div>
   );
 }
@@ -252,7 +285,9 @@ function ListButton({ active, label, count, onClick }: { active: boolean; label:
   );
 }
 
-function ListMenu({ list, onDone, onError }: { list: PeopleList; onDone(gone: boolean): void; onError(m: string): void }) {
+function ListMenu({ list, isAdmin, onEmail, onSent, onDone, onError }: {
+  list: PeopleList; isAdmin: boolean; onEmail(): void; onSent(): void; onDone(gone: boolean): void; onError(m: string): void;
+}) {
   const [open, setOpen] = useState(false);
   const act = async (fn: () => Promise<unknown>, gone = false) => {
     setOpen(false);
@@ -264,6 +299,8 @@ function ListMenu({ list, onDone, onError }: { list: PeopleList; onDone(gone: bo
       {open && (
         <div className="absolute left-0 z-10 mt-1 w-48 rounded-md border border-border bg-white py-1 text-sm shadow-lg">
           <button className="block w-full px-3 py-1.5 text-left hover:bg-hover" onClick={() => { const name = window.prompt('New name', list.name); if (name?.trim()) void act(() => peopleApi.renameList(list.id, name.trim())); }}>Rename</button>
+          {isAdmin && <button className="block w-full px-3 py-1.5 text-left hover:bg-hover" onClick={() => { setOpen(false); onEmail(); }}>Email this list</button>}
+          <button className="block w-full px-3 py-1.5 text-left hover:bg-hover" onClick={() => { setOpen(false); onSent(); }} data-testid="people-sent-emails">Emails sent</button>
           <a className="block px-3 py-1.5 hover:bg-hover" href={peopleApi.exportUrl(list.id)}>Download as CSV</a>
           <button className="block w-full px-3 py-1.5 text-left text-danger hover:bg-hover" onClick={() => window.confirm(`Delete the list ${list.name}? The people on it stay in People.`) && void act(() => peopleApi.removeList(list.id), true)}>Delete list</button>
         </div>
@@ -317,8 +354,8 @@ function Editable({ label, value, onSave, multiline = false, type = 'text', link
   );
 }
 
-function PersonPanel({ id, stages, lists, fields, nameOf, onClose, onChanged, onDeleted, onError }: {
-  id: string; stages: Stage[]; lists: PeopleList[]; fields: FieldDef[]; nameOf(a: string): string | undefined;
+function PersonPanel({ id, stages, lists, fields, isAdmin, nameOf, onClose, onChanged, onDeleted, onError }: {
+  id: string; stages: Stage[]; lists: PeopleList[]; fields: FieldDef[]; isAdmin: boolean; nameOf(a: string): string | undefined;
   onClose(): void; onChanged(): void; onDeleted(): void; onError(m: string): void;
 }) {
   const qc = useQueryClient();
@@ -378,6 +415,7 @@ function PersonPanel({ id, stages, lists, fields, nameOf, onClose, onChanged, on
           <Editable label="Source" value={sourceLabel(p.source)} onSave={(v) => v && save.mutate({ source: v })} hint="Where they came from: website, conference, referral…" />
           <Editable label="Created" type="date" value={p.createdAt.slice(0, 10)} onSave={(v) => v && save.mutate({ createdAt: v })} />
           <Editable label="Notes" multiline value={p.notes ?? ''} onSave={(v) => save.mutate({ notes: v })} />
+          <OptOut person={p} isAdmin={isAdmin} onChange={(on) => save.mutate({ optedOut: on })} />
           <div className="pt-2">
             <span className="text-xs text-muted">Lists</span>
             <div className="mt-1 flex flex-wrap gap-1.5">
@@ -448,6 +486,34 @@ function localTime(tz: string): string {
 const TIME_ZONES: string[] = (() => {
   try { return (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf('timeZone'); } catch { return ['UTC']; }
 })();
+
+const OPT_OUT_HOW: Record<string, string> = { unsubscribe: 'used the unsubscribe link', bounce: 'their address bounced', manual: 'set by a member', import: 'from an import' };
+
+/** Opted out of email (§13): off by default. Any member turns it on; turning it off again is for owners and admins. */
+function OptOut({ person, isAdmin, onChange }: { person: Person; isAdmin: boolean; onChange(on: boolean): void }) {
+  const when = person.optedOutAt ? new Date(person.optedOutAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  return (
+    <div className="rounded-md border border-hairline px-2 py-1.5 text-sm" data-testid="person-opt-out">
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={person.optedOut}
+          disabled={person.optedOut && !isAdmin}
+          onChange={(e) => {
+            if (e.target.checked) onChange(true);
+            else if (window.confirm(`Email ${person.name || person.email} from lists again? Only do this if they asked to get email again.`)) onChange(false);
+          }}
+        />
+        Opted out of email
+      </label>
+      <p className="mt-0.5 pl-6 text-xs text-faint">
+        {person.optedOut
+          ? `Since ${when}: ${OPT_OUT_HOW[person.optedOutHow ?? 'manual']}.${isAdmin ? '' : ' Only an owner or admin can turn this off.'}`
+          : 'They get the emails sent to their lists.'}
+      </p>
+    </div>
+  );
+}
 
 /** A centred dialog over the page; Escape or the backdrop closes it. */
 export function Dialog({ title, onClose, children, wide = false }: { title: string; onClose(): void; children: React.ReactNode; wide?: boolean }) {

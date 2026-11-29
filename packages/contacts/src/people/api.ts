@@ -1,6 +1,6 @@
 // The People API on the edge Worker (/v1/people, packages/edge/src/routes/people.ts; docs/specs/people.md §6), through the
 // same request helper as Contacts: the suite's session cookie and the organization chosen in the suite bar.
-import { request } from '../api';
+import { ContactsApiError, inWorkspace, request } from '../api';
 
 export type FieldValue = string | number | null;
 export type FieldType = 'text' | 'number' | 'date' | 'url' | 'choice';
@@ -17,6 +17,10 @@ export interface Person {
   timezone?: string;
   avatarUrl?: string;
   notes?: string;
+  /** Opted out of email: never emailed from any list. */
+  optedOut: boolean;
+  optedOutAt?: string;
+  optedOutHow?: 'unsubscribe' | 'bounce' | 'manual' | 'import';
   stageId: string | null;
   fields: Record<string, FieldValue>;
   lists: string[];
@@ -50,6 +54,28 @@ export interface ImportInput {
   stageFor?: 'new' | 'all';
 }
 
+/** An email sent to a list (docs/specs/people.md §13), and what became of each person on it. */
+export interface Newsletter {
+  id: string;
+  listId: string;
+  listName: string;
+  subject: string;
+  fromName: string;
+  status: 'sending' | 'sent' | 'cancelled';
+  total: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+  pending: number;
+  error?: string;
+  createdBy: string | null;
+  createdAt: string;
+  finishedAt?: string;
+  markdown?: string;
+}
+
+export interface NewsletterDraft { listId: string; subject: string; markdown: string; fromName?: string }
+
 export interface PageQuery { q?: string; list?: string; stage?: string; sort?: string; dir?: 'asc' | 'desc'; cursor?: string; limit?: number }
 export interface Page { people: Person[]; total: number; next?: string }
 
@@ -68,6 +94,7 @@ export interface PersonPatch {
   /** When they were first known: a date (YYYY-MM-DD) or an ISO time. */
   createdAt?: string;
   notes?: string;
+  optedOut?: boolean;
   stageId?: string | null;
   fields?: Record<string, FieldValue>;
 }
@@ -102,6 +129,19 @@ export const peopleApi = {
     (await request<{ fields: FieldDef[] }>('PUT', '/v1/people/fields', { fields })).fields,
   preview: (b: ImportInput) => request<ImportReport>('POST', '/v1/people/import/preview', b),
   import: (b: ImportInput) => request<ImportReport>('POST', '/v1/people/import', b),
+  newsletters: async (listId?: string) => (await request<{ newsletters: Newsletter[] }>('GET', `/v1/people/newsletters${q({ list: listId })}`)).newsletters,
+  newsletter: async (id: string) => (await request<{ newsletter: Newsletter }>('GET', `/v1/people/newsletters/${enc(id)}`)).newsletter,
+  previewNewsletter: (b: { markdown: string; fromName?: string; listId?: string }) => request<{ html: string; recipients: number; optedOut: number }>('POST', '/v1/people/newsletters/preview', b),
+  testNewsletter: (b: Omit<NewsletterDraft, 'listId'> & { listId?: string }) => request<{ sentTo: string }>('POST', '/v1/people/newsletters/test', b),
+  sendNewsletter: async (b: NewsletterDraft) => (await request<{ newsletter: Newsletter }>('POST', '/v1/people/newsletters', b)).newsletter,
+  cancelNewsletter: async (id: string) => (await request<{ newsletter: Newsletter }>('POST', `/v1/people/newsletters/${enc(id)}/cancel`)).newsletter,
+  /** A pasted image, stored for email: its public address. */
+  uploadImage: async (file: Blob): Promise<string> => {
+    const res = await fetch(inWorkspace('/v1/people/newsletter-images'), { method: 'POST', credentials: 'same-origin', headers: { 'content-type': file.type }, body: file });
+    const j = (await res.json().catch(() => null)) as { url?: string; error?: { code?: string; message?: string } } | null;
+    if (!res.ok || !j?.url) throw new ContactsApiError(j?.error?.code ?? 'server_error', j?.error?.message ?? `${res.status}`, res.status);
+    return j.url;
+  },
   /** Where the browser downloads a CSV of everyone, or of one list. */
   exportUrl: (list?: string) => `/v1/people/export${q({ list })}`,
 };

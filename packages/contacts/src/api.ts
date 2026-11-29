@@ -13,7 +13,7 @@ let workspace: string | null = null;
 export const setContactsWorkspace = (id: string | null) => {
   workspace = id;
 };
-const inWorkspace = (path: string) => {
+export const inWorkspace = (path: string) => {
   const id = workspace ?? readActiveOrganization();
   return id ? `${path}${path.includes('?') ? '&' : '?'}workspace=${encodeURIComponent(id)}` : path;
 };
