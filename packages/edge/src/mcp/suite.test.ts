@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { TOOL_DEFINITIONS } from '@flow/shared/tools';
 import { handleSuiteMcp, type DocsPort, type SuiteDeps } from './suite.ts';
 import { toolsFor } from '../registry';
+import { adminOf } from './contexts.ts';
 
 const calls: { name: string; args: Record<string, unknown> }[] = [];
 const docs = (pdf = false): DocsPort => ({
@@ -93,4 +94,33 @@ describe('the suite’s /mcp server', () => {
     expect((await names('meet:read meet:write', { meet })).sort()).toEqual(['create_meeting', 'list_live_meetings', 'save_meeting_notes']);
     expect(await names('meet:read meet:write', {})).toEqual([]);
   }, 60_000);
+
+  it('lists the admin tools only with an admin context, and runs them through it (agents.md §1.4)', async () => {
+    const seen: string[] = [];
+    const admin = { organizationId: 'o1', call: async (method: string, path: string) => { seen.push(`${method} ${path}`); return { members: [] }; } };
+    expect(await names('admin:tools', {})).toEqual([]);
+    const listed = await names('admin:tools', { admin });
+    expect(listed).toContain('admin_list_members');
+    expect(listed).toContain('admin_remove_member');
+    const init = await rpc('admin:tools', 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } }, { admin });
+    expect(init.result?.instructions).toMatch(/\nAdmin:/);
+    const r = await rpc('admin:tools', 'tools/call', { name: 'admin_list_members', arguments: {} }, { admin });
+    expect(r.result?.isError).toBeFalsy();
+    expect(seen).toEqual(['GET /v1/workspaces/o1/members?all=1']);
+    // A removal waits for the person's yes.
+    const no = await rpc('admin:tools', 'tools/call', { name: 'admin_remove_member', arguments: { user_id: 'u2' } }, { admin });
+    expect(no.result?.isError).toBe(true);
+    expect(seen).toHaveLength(1);
+  }, 60_000);
+
+  it('makes the admin context only for a personal agent granted admin:tools whose person is an owner or admin', async () => {
+    const base = { userId: 'u1', email: 'u1@test', orgId: 'o1', scope: 'admin:tools', endpoint: '/mcp', origin: 'https://app.test', agentMode: 'personal' as const, via: 'agent-1' };
+    const as = (role: string) => async () => ({ user: null, token: null, authKind: null, ip: '', organizationId: 'o1', account: { role } }) as never;
+    const fetch = () => async () => new Response('{}');
+    expect(await adminOf(base, as('owner'), fetch)).toMatchObject({ organizationId: 'o1' });
+    expect(await adminOf(base, as('admin'), fetch)).toBeDefined();
+    expect(await adminOf(base, as('member'), fetch)).toBeUndefined();
+    expect(await adminOf({ ...base, scope: 'files:read' }, as('owner'), fetch)).toBeUndefined();
+    expect(await adminOf({ ...base, agentMode: 'shared', via: null }, as('owner'), fetch)).toBeUndefined();
+  });
 });

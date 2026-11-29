@@ -11,7 +11,7 @@ import { accountGate, type Sql } from './core';
 import type { AccountState, AppScopeGroup } from '@flow/shared';
 import { APP_MANIFESTS } from '@flow/shared/manifests';
 import { agentModeOf, agentOfFamily, personalAgentFor, retireIdlePersonalAgent, sponsoredAgentsOf } from './agents';
-import type { AgentMode, SponsoredAgentDTO } from '@flow/shared';
+import { ADMIN_TOOLS_SCOPE, type AgentMode, type SponsoredAgentDTO } from '@flow/shared';
 
 /**
  * The consent page's checkboxes, from the apps' manifests (@flow/shared's APP_MANIFESTS, `scopes`): each one a group of
@@ -106,6 +106,8 @@ export interface ConsentInfo {
   preselect: string | null;
   /** The agents this person sponsors, to reconnect one instead of making another (agents.md §1). */
   agents: SponsoredAgentDTO[];
+  /** The organizations this person owns or administers: only there may an agent be granted the admin tools (agents.md §1.4). */
+  adminOrganizations: string[];
 }
 
 /** What the person chose on the consent page (agents.md §1): a personal agent for this client (the default), or an
@@ -349,7 +351,19 @@ export class McpOAuth {
       organizations,
       preselect: last ?? organizations[0] ?? null,
       agents: sponsoredAgentsOf(this.sql, userId),
+      adminOrganizations: this.rows("SELECT organization_id FROM accounts WHERE user_id = ? AND state <> 'removed' AND role IN ('owner', 'admin')", userId).map((r) => r.organization_id as string),
     };
+  }
+
+  /**
+   * The admin tools (agents.md §1.4) are granted only by an owner or admin of the organization, to an agent that acts as
+   * them: a refusal for anything else, before anything is made or changed.
+   */
+  private checkAdminGrant(scope: string | null, userId: string, orgId: string | undefined, shared: boolean): void {
+    if (!scope?.split(' ').includes(ADMIN_TOOLS_SCOPE)) return;
+    if (shared) throw new OAuthError('access_denied', 'Admin tools are only for an agent that acts as you: connect it as your personal agent, or untick them.', 403);
+    const role = this.one("SELECT role FROM accounts WHERE user_id = ? AND organization_id = ? AND state <> 'removed'", userId, orgId ?? '')?.role;
+    if (role !== 'owner' && role !== 'admin') throw new OAuthError('access_denied', 'Admin tools are only for an organization you own or administer: choose one, or untick them.', 403);
   }
 
   /**
@@ -360,7 +374,7 @@ export class McpOAuth {
    * Everything `decide` would refuse, checked without changing anything: the route asks this before it makes a shared
    * agent for the decision (agents.md §1), so a stale page, a forged token or an empty scope leaves no orphan member.
    */
-  checkDecision(pendingId: string | undefined, userId: string, csrf: string | undefined, allow: boolean, orgId: string | undefined, ticked?: string[]): { p: NonNullable<ReturnType<McpOAuth['pending']>>; scope: string | null } {
+  checkDecision(pendingId: string | undefined, userId: string, csrf: string | undefined, allow: boolean, orgId: string | undefined, ticked?: string[], shared = false): { p: NonNullable<ReturnType<McpOAuth['pending']>>; scope: string | null } {
     const p = this.pending(pendingId);
     if (!p) throw new OAuthError('invalid_request', 'This sign-in link has expired. Start again from your agent.');
     if (p.userId !== userId || !csrf || csrf !== p.csrf) throw new OAuthError('invalid_request', 'This page is out of date or was opened in another account. Start again from your agent.', 403);
@@ -368,6 +382,7 @@ export class McpOAuth {
     // What the person ticked on the page, within what the client asked for.
     const scope = grantedScope(p.params.scope, ticked);
     if (allow && !scope) throw new OAuthError('access_denied', 'Choose at least one thing the agent may use.', 403);
+    if (allow) this.checkAdminGrant(scope, userId, orgId, shared);
     if (p.params.device && allow && !this.one("SELECT 1 AS x FROM oauth_device WHERE hash = ? AND status = 'pending' AND expires_at >= ?", p.params.device, Date.now())) {
       throw new OAuthError('invalid_request', 'This code has expired or was already used. Start again from your agent.');
     }
@@ -386,6 +401,7 @@ export class McpOAuth {
       if (agent.organization_id !== orgId) throw new OAuthError('access_denied', 'That agent belongs to another organization; choose it, or connect a new agent here.', 403);
       agentId = agent.id as string;
       agentMode = agent.mode as AgentMode;
+      this.checkAdminGrant(scope, userId, orgId, agentMode === 'shared');
     }
     this.sql.exec('DELETE FROM oauth_pending WHERE id = ?', p.id);
     if (p.params.device) {

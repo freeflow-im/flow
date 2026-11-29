@@ -250,10 +250,10 @@ export const APP_MEMBERS_MAX = 500;
 
 /**
  * The organization's people and agents as a hosted app may list them for its caller (`members:read`): Chat's roster as
- * the caller sees it (no external personal agents; the admin agent only for an owner or admin), less guests and removed
+ * the caller sees it (no external personal agents), less guests and removed
  * members, with no email addresses. `search`: names containing the text, case-insensitive.
  */
-export async function appMembers(p: { organizationId: string; callerUserId: string; adminAgentId: string | null; search?: string }): Promise<AppMember[]> {
+export async function appMembers(p: { organizationId: string; callerUserId: string; search?: string }): Promise<AppMember[]> {
   const rows = await db
     .select({ userId: users.id, displayName: users.displayName, avatarUrl: users.avatarUrl, isAgent: users.isAgent, isBot: users.isBot, accountId: workspaceMembers.accountId, role: workspaceMembers.role })
     .from(workspaceMembers)
@@ -265,10 +265,9 @@ export async function appMembers(p: { organizationId: string; callerUserId: stri
     .orderBy(users.displayName);
   const me = rows.find((r) => r.userId === p.callerUserId);
   if (!me) return [];
-  const admin = me.role === 'owner' || me.role === 'admin';
   const text = p.search?.trim().toLowerCase() ?? '';
   return rows
-    .filter((r) => r.accountId && (admin || r.userId !== p.adminAgentId) && (!text || r.displayName.toLowerCase().includes(text)))
+    .filter((r) => r.accountId && (!text || r.displayName.toLowerCase().includes(text)))
     .slice(0, APP_MEMBERS_MAX)
     .map((r) => ({ accountId: r.accountId!, displayName: r.displayName, picture: appPictureOf(r.avatarUrl), kind: r.isAgent || r.isBot ? 'agent' : 'person' }));
 }

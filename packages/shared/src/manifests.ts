@@ -359,6 +359,19 @@ export const APP_MANIFESTS: AppManifest[] = [
     scope: 'organization',
     kinds: [],
     client: { dist: 'packages/admin/dist', basePath: '/admin/', optional: true },
+    // The admin tools for an agent connected as an owner or admin (agents.md §1.4): off unless they tick it, never for a
+    // member or a shared agent. The /mcp door checks the role again on every request.
+    scopes: [
+      {
+        id: 'admin',
+        label: 'Admin tools: manage the organization as you',
+        detail: 'Only in an organization you own or administer, for an agent that acts as you: settings and policies, members and their roles, invitations, domains, agents, automations and the event log.',
+        warning: 'It could change settings, roles and members as you. It asks before removing anything, but only allow this for an agent you trust.',
+        scopes: ['admin:tools'],
+        checkedByDefault: false,
+        adminsOnly: true,
+      },
+    ],
     pages: [
       { path: '/admin', html: 'admin.html', signIn: true },
       { path: '/admin/*', html: 'admin.html', signIn: true, passFiles: true },

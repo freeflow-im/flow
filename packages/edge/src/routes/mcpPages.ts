@@ -17,7 +17,7 @@ function groupText(g: OfferedGroup): { title: string; detail: string; warning?: 
 
 const POLICY_LINKS = '<p class="muted small"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></p>';
 
-export function page(title: string, body: string): string {
+export function page(title: string, body: string, wide = false): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title>
 <style>
 :root{--bg:#fbfaf8;--card:#fff;--ink:#39342f;--soft:#635d56;--line:#e7e3db;--accent:#1a73e8;--accent-ink:#fff;--error:#c5221f;--pick:#f4f8fe}
@@ -25,6 +25,9 @@ export function page(title: string, body: string): string {
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 main{max-width:440px;margin:56px auto;padding:28px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+main.wide{max-width:1040px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}
+@media (max-width:720px){.cols{grid-template-columns:1fr}}
 @media (max-width:480px){main{margin:16px;padding:22px}}
 .brand{font-weight:600;letter-spacing:.01em;color:var(--soft);margin:0 0 18px;font-size:13px;text-transform:uppercase}
 h1{font-size:21px;font-weight:600;margin:0 0 10px}
@@ -37,13 +40,29 @@ fieldset{border:0;padding:0;margin:14px 0}legend{font-weight:600;padding:0;margi
 .org input{margin:0;accent-color:var(--accent)}
 .pick{align-items:flex-start}.pick input{margin-top:3px}.pick strong{display:block;font-weight:600}.pick .small{display:block;margin-top:2px}
 .warn{color:var(--error)}
+table.scopes{width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--card)}
+.scopes tr+tr td,.scopes tr+tr th{border-top:1px solid var(--line)}
+.scopes tr:has(.tick input:checked){background:var(--pick)}
+.scopes td,.scopes th{padding:6px 10px;vertical-align:top;text-align:left}
+.scopes .tick{width:24px;padding-right:0}.scopes .tick input{margin:3px 0 0;accent-color:var(--accent)}
+.scopes th{font-weight:600;font-size:14px;width:330px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.scopes th label{cursor:pointer}
+.scopes .what{font-size:12px;line-height:1.4;color:var(--soft)}
+.scopes .what .warn{display:block;margin-top:2px}
+.scopes .line{display:flex;gap:8px;align-items:baseline}
+.scopes .desc{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scopes .more{position:absolute;opacity:0;pointer-events:none}
+.scopes .more:checked+.line .desc{white-space:normal}
+.scopes .morelink{color:var(--accent);cursor:pointer;font-size:12px;white-space:nowrap}
+.scopes .morelink::after{content:'more'}.scopes .more:checked+.line .morelink::after{content:'less'}
+.scopes .more:focus-visible+.line .morelink{outline:2px solid var(--accent);outline-offset:1px}
+@media (max-width:720px){.scopes th{width:38%;white-space:normal}}
 label.field{display:block;margin:12px 0 4px;font-weight:600}
 input[type=text]{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:var(--card);color:inherit}
 .btn{display:inline-block;padding:9px 16px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit;font:inherit;cursor:pointer;text-decoration:none}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .row{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
 form.single .btn.primary{width:100%;margin-top:14px}
-</style></head><body><main><p class="brand">FreeFlow</p>${body}</main></body></html>`;
+</style></head><body><main${wide ? ' class="wide"' : ''}><p class="brand">FreeFlow</p>${body}</main></body></html>`;
 }
 
 export interface ConsentView {
@@ -57,16 +76,25 @@ export interface ConsentView {
   preselect: string | null;
   /** The agents the person sponsors, to reconnect one (agents.md §1), with the name of each one's organization. */
   agents: { id: string; displayName: string; mode: 'personal' | 'shared'; organizationId: string; organizationName: string }[];
+  /** The organizations the person owns or administers: a group `adminsOnly` is offered only when there is one. */
+  adminOrganizations?: string[];
   error?: string;
 }
 
 export function consentPage(v: ConsentView): string {
   const name = escapeHtml(v.clientName);
-  const groups = offeredGroups(v.scopes.join(' '));
+  // The admin tools (agents.md §1.4) only for someone who owns or administers one of their organizations.
+  const adminsOnly = new Set(SCOPE_GROUPS.filter((g) => g.adminsOnly).map((g) => g.id));
+  const groups = offeredGroups(v.scopes.join(' ')).filter((g) => !adminsOnly.has(g.id) || !!v.adminOrganizations?.length);
+  // One row per group (Scott, 2026-11-29: the boxes were hard to read, then too tall): the box, the name, and the
+  // description in small type on one line until "more" opens it. The toggle has no name, so the form never sends it; the warning always shows.
   const picks = groups
     .map((g) => {
       const t = groupText(g);
-      return `<label class="org pick"><input type="checkbox" name="grant_${g.id}" value="on"${g.checked ? ' checked' : ''}> <span><strong>${escapeHtml(t.title)}</strong><span class="muted small">${escapeHtml(t.detail)}</span>${t.warning ? `<span class="small warn">${escapeHtml(t.warning)}</span>` : ''}</span></label>`;
+      const id = `grant_${g.id}`;
+      // One line of the wide column holds about 105 characters: a shorter description needs no "more".
+      const long = t.detail.length > 105;
+      return `<tr><td class="tick"><input type="checkbox" id="${id}" name="${id}" value="on"${g.checked ? ' checked' : ''}></td><th scope="row"><label for="${id}">${escapeHtml(t.title)}</label></th><td class="what">${long ? `<input type="checkbox" class="more" id="more_${g.id}" aria-label="Show the whole description">` : ''}<span class="line"><span class="desc">${escapeHtml(t.detail)}</span>${long ? `<label class="morelink" for="more_${g.id}"></label>` : ''}</span>${t.warning ? `<span class="warn">${escapeHtml(t.warning)}</span>` : ''}</td></tr>`;
     })
     .join('');
   const mail = groups.some((g) => g.id === 'mail' || g.id === 'send');
@@ -101,14 +129,16 @@ ${v.error ? `<p class="error">${escapeHtml(v.error)}</p>` : ''}
   <input type="hidden" name="scopes_form" value="1">
   <fieldset>
     <legend>${name} may use</legend>
-    ${picks}
+    <table class="scopes">${picks}</table>
   </fieldset>
+  <div class="cols">
   <fieldset>
     <legend>Organization</legend>
     ${orgs}
     ${mail ? '<p class="muted small">Mail is your own, whichever organization you choose.</p>' : ''}
   </fieldset>
   ${connectAs}
+  </div>
   <div class="row">
     <button class="btn" type="submit" name="allow" value="no" formnovalidate>Deny</button>
     <button class="btn primary" type="submit" name="allow" value="yes">Allow</button>
@@ -116,6 +146,7 @@ ${v.error ? `<p class="error">${escapeHtml(v.error)}</p>` : ''}
 </form>
 <p class="muted small">A personal agent acts as you and sees this account's email address. You can disconnect it in <a href="/admin/connect">Connect an agent</a>.</p>
 ${POLICY_LINKS}`,
+    true,
   );
 }
 

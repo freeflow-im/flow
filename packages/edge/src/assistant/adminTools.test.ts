@@ -53,7 +53,7 @@ describe('the admin tools', () => {
   });
 
   it('refuse without a context: no admin turn, no tools', async () => {
-    await expect(runAdminTool('admin_list_members', {}, undefined)).rejects.toThrow(/only for an owner or admin/);
+    await expect(runAdminTool('admin_list_members', {}, undefined)).rejects.toThrow(/owner or admin/);
   });
 
   it('check their input', () => {

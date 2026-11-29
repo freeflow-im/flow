@@ -65,11 +65,11 @@ function scripted(seen: string[][]): ModelCall {
 
 class TestAssistant extends Assistant {
   script: ModelCall = async () => { throw new Error('no script'); };
-  /** The admin agent's calls into the Worker's routes, with their token and `via`. */
-  workerCalls: { method: string; path: string; auth: string | null; via: string }[] = [];
-  protected override async workerFetch(req: Request, via: string): Promise<Response> {
+  /** The admin tools' calls into the Worker's routes, with whom they act as. */
+  workerCalls: { method: string; path: string; auth: string | null; actAs: { userId: string; via: string } }[] = [];
+  protected override async workerFetch(req: Request, actAs: { userId: string; via: string }): Promise<Response> {
     const url = new URL(req.url);
-    this.workerCalls.push({ method: req.method, path: url.pathname + url.search, auth: req.headers.get('authorization'), via });
+    this.workerCalls.push({ method: req.method, path: url.pathname + url.search, auth: req.headers.get('authorization'), actAs });
     return Response.json({ members: [{ userId: 'u-bob', displayName: 'Bob', role: 'member', kind: 'native', isAgent: false }] });
   }
   protected override model(): ModelCall { return (params, opts) => this.script(params, opts); }
@@ -115,40 +115,43 @@ function scriptedAdmin(seen: string[][]): ModelCall {
   };
 }
 
-describe('the admin agent (agents.md §1.4)', () => {
-  const CARL = { id: 'acct-carl', principalId: 'u-carl', organizationId: 'org-1', state: 'active', role: 'member', address: null, displayName: 'Carl', agentMode: 'shared', agentRuntime: 'hosted', agentRole: 'admin' } as unknown as AccountDTO;
-  const CARL_DOCS: DocsCaller = { userId: 'u-carl', email: '', token: '', ip: '', accountId: 'acct-carl', channelIds: [] };
-  const asked = (by: string | null) => ({ user: { id: 'u-carl', isAgent: true }, token: 'admin-token', authKind: 'agent', ip: '', organizationId: 'org-1', account: CARL, ...(by ? { invokedBy: by } : {}) }) as never;
+describe('the admin tools in the panel (agents.md §1.4)', () => {
+  const SCOTT = { id: 'acct-scott', principalId: 'u-scott', organizationId: 'org-1', state: 'active', role: 'owner', address: 'scott@acme.test', displayName: 'Scott' } as unknown as AccountDTO;
+  const SCOTT_DOCS: DocsCaller = { userId: 'u-scott', email: 'scott@acme.test', token: 's', ip: '', accountId: 'acct-scott', channelIds: [] };
+  const scott = (over: Record<string, unknown> = {}) => ({ user: { id: 'u-scott', isAgent: false }, token: 's', authKind: 'session', ip: '', organizationId: 'org-1', account: SCOTT, via: 'u-scotts-assistant', ...over }) as never;
+  const turn = (context: Record<string, unknown>) => req('POST', '/api/agent/turn', { message: 'Who is here?', context: { page: 'home', ...context }, workspace: 'org-1' });
 
-  it('runs a panel turn with the admin tools, calling the routes with the asking admin\'s token, via the agent', async () => {
+  it('gives an owner\'s own assistant the admin tools on the Admin page, acting as the owner via the assistant', async () => {
     const seen: string[][] = [];
-    const a = assistant('acct-carl');
-    await a.adopt(CARL, 'Carl', 'admin');
+    const a = assistant('acct-scott');
     a.script = scriptedAdmin(seen);
-    const ev = await events(await a.handle(req('POST', '/api/agent/turn', { message: 'Who is here?', context: { page: 'home' }, workspace: 'org-1' }), asked('acct-scott'), CARL_DOCS, 'Carl', { conversationUser: 'u-scott' }));
+    const ev = await events(await a.handle(turn({ adminPage: true }), scott(), SCOTT_DOCS, 'Scott’s assistant', { agentAccountId: 'acct-sa', agentMode: 'personal' }));
     expect(ev.map((e) => e.type)).toEqual(['tool_start', 'tool_end', 'text', 'done']);
     expect((ev[2] as { text: string }).text).toContain('Bob');
     expect(seen[0]).toContain('admin_remove_member');
-    expect(a.workerCalls).toEqual([{ method: 'GET', path: '/v1/workspaces/org-1/members?all=1', auth: 'Bearer admin-token', via: 'u-carl' }]);
+    expect(a.workerCalls).toEqual([{ method: 'GET', path: '/v1/workspaces/org-1/members?all=1', auth: null, actAs: { userId: 'u-scott', via: 'u-scotts-assistant' } }]);
   });
 
-  it('offers no admin tools to another agent, or when the browser claims them', async () => {
+  it('offers none off the Admin page, or when the browser claims them', async () => {
     const seen: string[][] = [];
-    const a = assistant('acct-carl');
-    await a.adopt({ ...CARL, agentRole: undefined } as never, 'Omni');
+    const a = assistant('acct-scott');
     a.script = scriptedAdmin(seen);
-    await events(await a.handle(req('POST', '/api/agent/turn', { message: 'Who is here?', context: { page: 'home', admin: true }, workspace: 'org-1' }), asked('acct-scott'), CARL_DOCS, 'Omni', { conversationUser: 'u-scott' }));
+    await events(await a.handle(turn({ admin: true }), scott(), SCOTT_DOCS, 'Scott’s assistant'));
     expect(seen[0]!.some((n) => n.startsWith('admin_'))).toBe(false);
     expect(a.workerCalls).toEqual([]);
   });
 
-  it('offers none in a turn no person asked for', async () => {
+  it('offers none to a member, or to a shared agent\'s turn asked by an owner', async () => {
     const seen: string[][] = [];
-    const a = assistant('acct-carl');
-    await a.adopt(CARL, 'Carl', 'admin');
+    const a = assistant('acct-scott');
     a.script = scriptedAdmin(seen);
-    await events(await a.handle(req('POST', '/api/agent/turn', { message: 'Who is here?', context: { page: 'home' }, workspace: 'org-1' }), asked(null), CARL_DOCS, 'Carl', { conversationUser: 'u-scott' }));
-    expect(seen[0]!.some((n) => n.startsWith('admin_'))).toBe(false);
+    await events(await a.handle(turn({ adminPage: true }), scott({ account: { ...SCOTT, role: 'member' } }), SCOTT_DOCS, 'Scott’s assistant'));
+    const omni = assistant('acct-omni');
+    omni.script = scriptedAdmin(seen);
+    const OMNI = { ...SCOTT, id: 'acct-omni', principalId: 'u-omni', role: 'member', agentMode: 'shared', agentRuntime: 'hosted' } as unknown as AccountDTO;
+    await events(await omni.handle(turn({ adminPage: true }), { user: { id: 'u-omni', isAgent: true }, token: 's', authKind: 'agent', ip: '', organizationId: 'org-1', account: OMNI, invokedBy: 'acct-scott' } as never, { ...SCOTT_DOCS, userId: 'u-omni', accountId: 'acct-omni' }, 'Omni', { conversationUser: 'u-scott', agentAccountId: 'acct-omni', agentMode: 'shared' }));
+    expect(seen.length).toBe(2);
+    expect(seen.every((tools) => !tools.some((n) => n.startsWith('admin_')))).toBe(true);
   });
 });
 

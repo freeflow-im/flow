@@ -210,26 +210,9 @@ export class DirectoryCore {
     return usableAgentsOf(this.sql, userId, organizationId);
   }
 
-  /** The organization's admin agent (agents.md §1.4): its principal id, or null when there is none yet. */
+  /** The organization's retired admin agent (decision_log 2026-11-29), for the Org object to remove. */
   adminAgentOf(organizationId: string): string | null {
     return adminAgentOf(this.sql, organizationId);
-  }
-
-  /**
-   * Makes a hosted shared agent the organization's admin agent (agents.md §1.4): its loop is hosted and its role `admin`,
-   * so only owners and admins see it. Called once, by the Org object that made it.
-   */
-  markAdminAgent(agentId: string, organizationId: string): void {
-    const u = this.userById(agentId);
-    if (!u?.is_agent || u.organization_id !== organizationId || u.mode !== 'shared') throw notFound('agent not found');
-    this.sql.exec("UPDATE users SET runtime = 'hosted', agent_role = 'admin' WHERE id = ?", agentId);
-    // It works in the panel only, so it has no address and no mailbox: the address its join gave it is let go before any
-    // mailbox is made (provisioning skips an account with no address), and the account is active at once.
-    const row = this.rows('SELECT id, address, hosted_at FROM accounts WHERE user_id = ? AND organization_id = ?', agentId, organizationId)[0];
-    if (row?.address && row.hosted_at == null) {
-      this.sql.exec('DELETE FROM addresses WHERE account_id = ?', row.id);
-      this.sql.exec("UPDATE accounts SET address = NULL, state = CASE WHEN state IN ('requested', 'mailbox_ready', 'calendars_ready') THEN 'active' ELSE state END WHERE id = ?", row.id);
-    }
   }
 
   /**
@@ -268,7 +251,6 @@ export class DirectoryCore {
       sponsorId,
       sponsorAccountId: sponsorAccount?.id ?? null,
       agentName: u.display_name as string,
-      ...(u.agent_role === 'admin' ? { role: 'admin' as const } : {}),
     };
   }
 
@@ -660,7 +642,7 @@ export class DirectoryCore {
 
   private accountRow(where: string, ...args: unknown[]): AccountDTO[] {
     // An agent's mode rides along (agents.md §2) by subquery: a join would make `organization_id` ambiguous in `where`.
-    return this.rows(`SELECT *, (SELECT u.mode FROM users u WHERE u.id = accounts.user_id AND u.is_agent = 1) AS agent_mode, (SELECT u.runtime FROM users u WHERE u.id = accounts.user_id AND u.is_agent = 1) AS agent_runtime, (SELECT u.agent_role FROM users u WHERE u.id = accounts.user_id AND u.is_agent = 1) AS agent_role FROM accounts WHERE ${where} ORDER BY created_at, id`, ...args).map((a) => ({
+    return this.rows(`SELECT *, (SELECT u.mode FROM users u WHERE u.id = accounts.user_id AND u.is_agent = 1) AS agent_mode, (SELECT u.runtime FROM users u WHERE u.id = accounts.user_id AND u.is_agent = 1) AS agent_runtime FROM accounts WHERE ${where} ORDER BY created_at, id`, ...args).map((a) => ({
       id: a.id as string,
       principalId: a.user_id as string,
       organizationId: a.organization_id as string,
@@ -673,7 +655,6 @@ export class DirectoryCore {
       hosted: a.hosted_at != null,
       linkedAddress: (a.linked_address as string | null) ?? null,
       ...(a.sponsor_user_id || a.agent_mode ? { sponsorId: (a.sponsor_user_id as string | null) ?? null, agentMode: (a.agent_mode as AgentMode | null) ?? null, agentRuntime: a.agent_mode ? ((a.agent_runtime as AgentRuntime | null) ?? 'external') : null } : {}),
-      ...(a.agent_role === 'admin' ? { agentRole: 'admin' as const } : {}),
       createdAt: iso(a.created_at),
     }));
   }
@@ -1251,6 +1232,16 @@ export class DirectoryCore {
       if (who.length) asker = invokedBy;
     }
     return { user, kind, account, invokedBy: asker };
+  }
+
+  /**
+   * A person and their account in an organization, for the admin tools (assistant/adminTools.ts), which act as an owner or
+   * admin from inside the Worker with no token of theirs. Refused for an agent or a principal gone.
+   */
+  personIn(userId: string, organizationId: string | null): { user: UserDTO; account: AccountDTO | null } {
+    const user = this.userById(userId);
+    if (!user || user.deleted_at || user.is_agent) throw unauthorized();
+    return { user: toUserDTO(user, user.id as string), account: organizationId ? this.accountFor(userId, organizationId) : null };
   }
 
   /** The agents a person sponsors, for the consent page's "reconnect an existing agent" (agents.md §1). */

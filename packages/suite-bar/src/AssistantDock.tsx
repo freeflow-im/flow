@@ -81,11 +81,11 @@ export function useModelTooltip(model: string | null): { trigger: Record<string,
 }
 
 /** An agent the person may talk to from the panel (GET /api/agent/agents, agents.md §6): their own or a shared one. */
-export interface UsableAgent { id: string; displayName: string; avatarUrl?: string | null; mode: 'personal' | 'shared'; self: boolean; role?: 'admin' }
+export interface UsableAgent { id: string; displayName: string; avatarUrl?: string | null; mode: 'personal' | 'shared'; self: boolean }
 
 /**
  * The hosted agents the person may talk to in an organization: their assistant first, their other private agents, the
- * shared ones (and, for an owner or admin, the admin agent, agents.md §1.4); with `app`, only those that may use that
+ * shared ones; with `app`, only those that may use that
  * installed app. Null until known, again when it changes.
  */
 export function useUsableAgents(organizationId: string | null, app?: string): UsableAgent[] | null {

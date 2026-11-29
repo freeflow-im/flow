@@ -49,7 +49,7 @@ declare module '@flow/docs/server/agent/tools.ts' {
     memory?: MemoryStore;
     /** send_email's: prepares the email and keeps it waiting for the person's click (assistant/mailApprovals.ts); personal agents only. */
     mailApproval?: (input: import('../imap/mailTools.ts').DraftInput) => Promise<import('@flow/shared').MailApprovalDTO>;
-    /** The admin agent's way into the /v1 routes, as the admin who asked (agents.md §1.4); only in its panel turns. */
+    /** The admin tools' way into the /v1 routes, as the owner or admin who asked (agents.md §1.4); only in their Admin-page turns. */
     admin?: AdminToolContext;
     /** An installed app's tool, through the Org object as the turn's caller (docs/specs/user-apps.md §5). */
     userApps?: (name: string, input: Record<string, unknown>) => Promise<AppToolAnswer>;
@@ -179,7 +179,7 @@ export function suiteTools(context: AgentContext | undefined, jobs: boolean): An
       // Stream large inputs (write_range rows) as they are generated; validateToolInput checks them afterwards.
       eager_input_streaming: true,
     }));
-  // The admin agent's tools (agents.md §1.4) after the registry's, only in its turns; the web tools last, so the cached
+  // The admin tools (agents.md §1.4) after the registry's, only where the server set `admin`; the web tools last, so the cached
   // prefix is the same with or without the browser extension (prototype).
   return [...registered, ...(context?.admin ? adminToolDefinitions() : []), ...browserTools(context)];
 }

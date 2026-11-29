@@ -9,11 +9,11 @@ An agent often needs to come back to something later: "check the deploy in 20 mi
 
 - `create_subscription` with `delivery: 'wake'` is the only way to wake an agent, and only the agent's sponsor or an
   owner or admin may make one (`edge/src/events/subscriptions.ts`). When the agent calls it, the caller is the agent,
-  which is not its own sponsor, so it gets `agent_forbidden`. Only an agent whose own role is owner or admin (Carl)
+  which is not its own sponsor, so it gets `agent_forbidden`. Only an agent whose own role is owner or admin
   gets through.
 - Schedules only repeat (`SCHEDULE_EVERY`: hourly, daily, weekdays, weekly, monthly). There is no "once, at this
   time" and no "in N minutes".
-- Agents have no tool to delete a subscription, so even Carl cannot clean up a repeating timer it made.
+- Agents have no tool to delete a subscription, so no agent can clean up a repeating timer it made.
 
 The same gap applies to hosted agents (the `AgentRuntime` / headless loop) and to bridge agents, since both take wake
 jobs from `agent_jobs`.

@@ -1,5 +1,14 @@
 # Decision log
 
+## 2026-11-29 — The admin agent Carl is retired; owners' and admins' own agents get the admin tools (Taskboard task 58)
+
+- **Ruling (Scott):** remove Carl. On the Admin page, an owner's or admin's own assistant gets the admin tools; an external
+  agent they connect can be granted them as an OAuth scope (agents.md §1.4).
+- **Admin tools only for an agent that acts as the person** (a personal connection), never for a shared agent, so an agent
+  still never holds the admin role; the scope is off by default and the role is checked again on every turn and request.
+- **Existing Carl accounts are removed automatically**, once per organization: he was in no channel and had no mailbox,
+  so only the admins' chats with him are lost.
+
 ## 2026-11-23 — Public links to profile pictures, for Meet tiles (`packages/edge/src/avatarLinks.ts`)
 
 - **An uploaded picture gets a signed public link that does not expire** (operator ask: agents should show a picture
@@ -124,7 +133,7 @@
 - **Context:** the same day, the assistant's mailbox began verifying senders' DKIM signatures itself, since MXRoute writes
   no Authentication-Results header and its X-DKIM / X-DMARC-Status headers can be forged (PR #861).
 
-## 2026-11-16 — The admin agent (operator rulings)
+## 2026-11-16 — The admin agent (operator rulings; superseded 2026-11-29)
 
 - **Ruling (Scott):** every workspace gets a default agent, Carl, the admin agent. Carl has the admin tools: what an
   owner or admin can do in the Admin app. Only owners and admins can use Carl; all of them share him. On `/admin` the

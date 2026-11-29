@@ -13,6 +13,9 @@ export const APP_EVENT_NAME = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
 /** The consent page's scope for installed apps' tools at /mcp (user-apps.md §5.2): with it, a token gets the app tools its
  * account holds the scopes of, and for a personal agent only those of the apps its person turned on. */
 export const USER_APPS_SCOPE = 'apps:use';
+
+/** The OAuth scope of the admin tools (agents.md §1.4): Admin's consent group, for an owner or admin's own agent. */
+export const ADMIN_TOOLS_SCOPE = 'admin:tools';
 /** The separator between an app's name and its tool's in the registry (§3.3). */
 export const APP_TOOL_SEPARATOR = '__';
 

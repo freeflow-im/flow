@@ -125,6 +125,26 @@ describe('MCP OAuth in the directory', () => {
     expect(new URL(oauth.decide(ISSUER, out.pendingId, 'u1', csrf, true, 'orgA')).searchParams.get('code')).toBeTruthy();
   });
 
+  it('grants the admin tools only in an organization the person owns or administers, to an agent acting as them (agents.md §1.4)', async () => {
+    const client = registerClient();
+    const pending = async () => {
+      const out = await oauth.authorize(ISSUER, { response_type: 'code', client_id: client, redirect_uri: 'http://localhost/callback', code_challenge: challenge, code_challenge_method: 'S256' });
+      if (out.kind !== 'consent') throw new Error('expected consent');
+      return { id: out.pendingId, info: oauth.consent(out.pendingId, 'u1') };
+    };
+    const p = await pending();
+    expect(p.info.adminOrganizations).toEqual(['orgA']);
+    // Off unless ticked: a form without its checkboxes never grants it.
+    expect(grantedScope(p.info.scopes.join(' '), undefined)).not.toContain('admin:tools');
+    // A member of orgB cannot grant it there, and no one grants it to a shared agent.
+    expect(() => oauth.checkDecision(p.id, 'u1', p.info.csrf, true, 'orgB', ['docs', 'admin'])).toThrow(/own or administer/);
+    expect(() => oauth.checkDecision(p.id, 'u1', p.info.csrf, true, 'orgA', ['docs', 'admin'], true)).toThrow(/acts as you/);
+    // The owner of orgA can, for their personal agent; the token carries it.
+    const to = new URL(oauth.decide(ISSUER, p.id, 'u1', p.info.csrf, true, 'orgA', ['docs', 'admin']));
+    const t = oauth.token(ISSUER, { grant_type: 'authorization_code', code: to.searchParams.get('code')!, code_verifier: verifier, client_id: client });
+    expect(t.scope.split(' ')).toEqual(['files:read', 'files:write', 'admin:tools']);
+  });
+
   it('denies back to the client', async () => {
     const client = registerClient();
     const out = await oauth.authorize(ISSUER, { response_type: 'code', client_id: client, redirect_uri: 'http://localhost/callback', code_challenge: challenge, code_challenge_method: 'S256', state: 's' });

@@ -253,6 +253,9 @@ export function renderContext(ctx: AgentContext): string {
     return `<app_context>\nThe user has the installed app ${name}${label} open in its tab, with you in a panel over it. "This app", "here" and what it shows mean that app. Work in it with its tools, named ${JSON.stringify(`${a.app.slice(0, 60)}__`)} followed by the tool; you cannot see its screen, so read through those tools. If you have none of them, say the app is not turned on for you.\n</app_context>`;
   }
   if (ctx.page === 'home' && ctx.webPage && typeof ctx.webPage.url === 'string') return renderWebPage(ctx.webPage);
+  if (ctx.page === 'home' && ctx.admin) {
+    return '<app_context>\nThe user is in the Admin app (Organization settings) of the hosted suite, as an owner or admin of the organization. You have the admin_* tools here: manage the organization with them when asked.\n</app_context>';
+  }
   if (ctx.page === 'home') {
     return '<app_context>\nThe user is on the home page (their list of spreadsheets, presentations and documents). Nothing is open.\n</app_context>';
   }

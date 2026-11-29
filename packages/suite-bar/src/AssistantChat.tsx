@@ -16,10 +16,10 @@ export { useSuiteAssistant, type ChatItem, type SuiteChatOptions, type SuiteTool
 
 /**
  * The pill and, opened, the panel, in the organization the bar selected: any agent the person may talk to (agents.md §6),
- * picked in the panel's header. It starts with `prefer` when the person may use such an agent (Admin passes `admin`: the
- * admin agent, agents.md §1.4), else with their own assistant.
+ * picked in the panel's header, starting with their own assistant. `adminTools` (Admin, for an owner or admin): each turn
+ * says it is asked from the Admin page, where the server gives the person's own assistant the admin tools (agents.md §1.4).
  */
-export function SuiteAssistant({ organizationId, page, prefer, context, app }: {
+export function SuiteAssistant({ organizationId, page, adminTools = false, context, app }: {
   organizationId: string | null;
   /**
    * The installed app whose screen the page shows (user-apps.md §6): the picker offers only the agents that may use it,
@@ -30,8 +30,8 @@ export function SuiteAssistant({ organizationId, page, prefer, context, app }: {
   context?: Record<string, unknown>;
   /** Whose suggested prompts it offers (Admin → Prompts). */
   page: PromptPage;
-  /** The agent to start with, by role, when there is one. */
-  prefer?: 'admin';
+  /** Asked from the Admin page by an owner or admin: their own assistant has the admin tools (the server checks the role). */
+  adminTools?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const dock = useAssistantDockState('suite-assistant', open, setOpen);
@@ -39,10 +39,9 @@ export function SuiteAssistant({ organizationId, page, prefer, context, app }: {
   const [picked, setPicked] = useState<string | null>(null);
   // A pick from another organization is dropped when the bar switches.
   useEffect(() => setPicked(null), [organizationId]);
-  const turnContext = app ? { ...context, installedApp: { app: app.name, label: app.label } } : context;
-  const chosen = (picked ? agents?.find((a) => a.id === picked) : undefined)
-    ?? (prefer ? agents?.find((a) => a.role === prefer) : undefined)
-    ?? agents?.find((a) => a.self) ?? null;
+  const withApp = app ? { ...context, installedApp: { app: app.name, label: app.label } } : context;
+  const turnContext = adminTools ? { ...withApp, adminPage: true } : withApp;
+  const chosen = (picked ? agents?.find((a) => a.id === picked) : undefined) ?? agents?.find((a) => a.self) ?? null;
   return (
     <AssistantDock state={dock} label={chosen?.displayName} avatarUrl={chosen?.avatarUrl ?? null}>
       {app && agents && !agents.length ? (
@@ -56,6 +55,7 @@ export function SuiteAssistant({ organizationId, page, prefer, context, app }: {
           onPick={setPicked}
           context={turnContext}
           {...(app && chosen ? { intro: `Ask ${chosen.displayName} to work in ${app.label}. It reads and changes it through the app's tools, and can still use your mail, calendar, chats and files.`, prompts: [`What can you do in ${app.label}?`] } : {})}
+          {...(!app && adminTools && chosen?.self ? { intro: `Ask ${chosen.displayName} to manage the organization here: members, invitations, domains, agents, automations and settings, as well as your mail, calendar, chats and files. On this page ${chosen.displayName} has the admin tools, acts as you, and asks before removing anything.` } : {})}
         />
       )}
     </AssistantDock>
@@ -281,13 +281,11 @@ function NoAgentForApp({ label }: { label: string }) {
 /** An agent in the picker: its name, and who else may ask it (agents.md §6: a shared agent's audience is shown). */
 function agentLabel(a: UsableAgent): string {
   if (a.self) return a.displayName;
-  if (a.role === 'admin') return `${a.displayName} · admin agent`;
   return a.mode === 'shared' ? `${a.displayName} · shared` : `${a.displayName} · private`;
 }
 
 /** What the empty chat says the agent is for. */
 function emptyLine(a: UsableAgent | null, name: string): string {
-  if (a?.role === 'admin') return `Ask ${name} to manage the organization: members, invitations, domains, agents, automations and settings. ${name} acts as you, and asks before removing anything.`;
   if (a && a.mode === 'shared') return `${name} is shared: anyone in the organization can ask ${name}, and ${name} sees only what is shared with it.`;
   return `Ask ${name} anything: your mail, calendar, chats and files.`;
 }

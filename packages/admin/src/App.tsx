@@ -113,8 +113,8 @@ export function App() {
               )}
             </div>
           </main>
-          {/* The panel, as in every app; here it starts with the admin agent for an owner or admin (agents.md §1.4). */}
-          <SuiteAssistant organizationId={org.id} page="admin" prefer="admin" />
+          {/* The panel, as in every app; here an owner's or admin's own assistant has the admin tools (agents.md §1.4). */}
+          <SuiteAssistant organizationId={org.id} page="admin" adminTools={admin} />
         </div>
       )}
     </div>

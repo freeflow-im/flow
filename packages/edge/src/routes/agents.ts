@@ -58,8 +58,6 @@ async function hostedAgent(c: C, organizationId: string, userId: string, me: Acc
     return { account, mayEdit: true };
   }
   const admin = me.role === 'owner' || me.role === 'admin';
-  // The admin agent (agents.md §1.4) is for owners and admins alone: to anyone else it is not there.
-  if (!admin && (await directory(c, 'adminAgentOf', organizationId)) === userId) throw notFound('no such hosted agent here');
   const mayEdit = admin || account.sponsorId === me.principalId;
   return { account, mayEdit };
 }

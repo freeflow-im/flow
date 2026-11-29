@@ -195,7 +195,7 @@ function ConnectAgent({ org }: { org: WorkspaceDTO }) {
 
 /** The workspace's members, people and agents on one list (the admin agent left out), and invitations not yet taken. */
 function Roster({ org, meId, members, invited }: { org: WorkspaceDTO; meId: string | null; members: WorkspaceMemberDTO[] | null; invited: string[] }) {
-  const shown = (members ?? []).filter((m) => m.agentRole !== 'admin' && m.kind !== 'guest');
+  const shown = (members ?? []).filter((m) => m.kind !== 'guest');
   const nameOf = (id: string | null) => shown.find((m) => m.userId === id)?.displayName.split(' ')[0];
   const badge = (m: WorkspaceMemberDTO) => (m.isAgent ? (m.kind === 'personal_agent' ? 'Private agent' : 'Agent') : m.role === 'owner' ? 'Owner' : m.role === 'admin' ? 'Admin' : 'Person');
   const note = (m: WorkspaceMemberDTO) => {
