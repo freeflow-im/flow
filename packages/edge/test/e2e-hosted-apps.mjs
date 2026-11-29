@@ -592,5 +592,50 @@ await api(O.token, 'PUT', `/v1/workspaces/${A}/apps/clips`, { version: r.j.versi
 r = await call(U.token, A, 'clips__info', { file_id: openPic });
 t('without files:read in its uses, the app cannot read Chat files', r.j.ok === false && /does not declare "files:read"/.test(r.j.error), JSON.stringify(r.j));
 
+
+// --- people:read / people:write: a small CRM on FreeFlow People (docs/specs/people.md §12) -------------------------------
+const crmManifest = (uses = ['people:read', 'people:write']) => ({
+  name: 'crm', label: 'CRM', icon: '📇', server: { hosted: true }, ui: { hosted: true }, uses,
+  scopes: [{ id: 'crm:use', label: 'Use it', read: false }],
+  tools: [
+    { name: 'add', description: 'Adds a lead.', input: { type: 'object', properties: { email: { type: 'string' }, name: { type: 'string' } } }, scopes: ['crm:use'] },
+    { name: 'board', description: 'People by stage.', input: { type: 'object', properties: {} }, scopes: ['crm:use'] },
+  ],
+});
+const crmServer = `import { defineApp } from 'freeflow';
+export default defineApp({
+  tools: {
+    add: async (input, ctx) => {
+      const stages = (await ctx.people.get('/v1/people/stages')).stages;
+      return ctx.people.post('/v1/people', { email: input.email, name: input.name, stageId: stages[0].id });
+    },
+    board: async (input, ctx) => {
+      const { stages } = await ctx.people.get('/v1/people/stages');
+      const { people } = await ctx.people.get('/v1/people?limit=200');
+      return stages.map((s) => ({ stage: s.name, people: people.filter((p) => p.stageId === s.id).map((p) => p.email) }));
+    },
+  },
+});`;
+const crmFiles = { 'server.js': b64(crmServer), 'ui/index.html': b64('<h1>CRM</h1>') };
+r = await api(O.token, 'POST', `/v1/workspaces/${A}/apps/versions`, { manifest: crmManifest(), files: crmFiles });
+t('an app that declares people:read and people:write uploads', r.s === 201, JSON.stringify(r.j).slice(0, 200));
+await api(O.token, 'POST', `/v1/workspaces/${A}/apps`, { name: 'crm', version: r.j.version, grants: { members: true, accounts: [] } });
+r = await call(U.token, A, 'crm__add', { email: `lead-${tag}@example.org`, name: 'Lee Lead' });
+t('the app adds a person to People as its caller', r.j.ok && r.j.result.created === true && r.j.result.person.source === 'app:crm' && r.j.result.person.createdBy, JSON.stringify(r.j).slice(0, 240));
+r = await api(U.token, 'GET', `/v1/people?q=lead-${tag}&workspace=${A}`);
+t('the person is in People for the members', r.s === 200 && r.j.total === 1 && r.j.people[0].name === 'Lee Lead', JSON.stringify(r.j).slice(0, 200));
+r = await call(U.token, A, 'crm__board', {});
+t('and the app reads People back, by stage', r.j.ok && r.j.result[0].stage === 'Lead' && r.j.result[0].people.includes(`lead-${tag}@example.org`), JSON.stringify(r.j).slice(0, 240));
+r = await api(O.token, 'POST', `/v1/workspaces/${A}/apps/versions`, { manifest: crmManifest(['people:read']), files: crmFiles });
+await api(O.token, 'PUT', `/v1/workspaces/${A}/apps/crm`, { version: r.j.version, grants: { members: true, accounts: [] } });
+r = await call(U.token, A, 'crm__board', {});
+t('with people:read only, it still reads', r.j.ok, JSON.stringify(r.j).slice(0, 160));
+r = await call(U.token, A, 'crm__add', { email: `other-${tag}@example.org` });
+t('but cannot write', r.j.ok === false && /does not declare "people:write"/.test(r.j.error), JSON.stringify(r.j).slice(0, 200));
+r = await api(O.token, 'POST', `/v1/workspaces/${A}/apps/versions`, { manifest: crmManifest([]), files: crmFiles });
+await api(O.token, 'PUT', `/v1/workspaces/${A}/apps/crm`, { version: r.j.version, grants: { members: true, accounts: [] } });
+r = await call(U.token, A, 'crm__board', {});
+t('without either, it cannot read People', r.j.ok === false && /does not declare "people:read" or "people:write"/.test(r.j.error), JSON.stringify(r.j).slice(0, 200));
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -16,6 +16,8 @@ export interface CallerContext {
   /** `x-flow-invoked-by`: a shared agent's turn, asked for by this account (agents.md §3). Sent by the bridge; the Org object
    * checks it names a member of the organization other than the agent before an event carries it. */
   invokedBy?: string | null;
+  /** A hosted app acting as this account (user-apps.md §6.3): its name. Set only by the app's SUITE binding (apps/hosted.ts). */
+  app?: string | null;
 }
 
 /** A per-person object's Hono bindings (Mail, Calendar): the request's caller context, as `c.env.caller`. */

@@ -249,6 +249,11 @@ to …") and the extra fields (label, type, options, reorder, delete).
   An app can keep its own data about a person (deals, tasks) in its own store, keyed by the person's id.
 - The test is a small CRM built as a user app: a board of people by stage.
 
+*As built (2026-11-29):* an app declares `people:read` and/or `people:write` in its manifest's `uses` (`APP_USES`), and
+its server calls `ctx.people.get / post / patch / put / delete(path, body)` with People's own paths (§6). The `SUITE`
+binding checks the ticket and the use (a read needs either, anything else `people:write`), then calls the People object
+as the caller, so the object's own rules apply. A person the app adds has `source` `app:<name>`.
+
 ## 13. Later (not in this work)
 
 - **Newsletter**: subscription status and consent on `list_members`, an organization-wide suppression list

@@ -117,6 +117,7 @@ const isAdmin = (caller: CallerContext) => caller.account?.role === 'owner' || c
 
 /** How a write says where a person came from (§3.1): an agent's write, an app's, else the person's own. */
 function sourceOf(caller: CallerContext, fallback: string): string {
+  if (caller.app) return `app:${caller.app}`;
   if (caller.via || caller.account?.agentMode || caller.account?.kind === 'personal_agent') return 'agent';
   return fallback;
 }
