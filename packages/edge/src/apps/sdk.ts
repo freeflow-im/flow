@@ -19,6 +19,8 @@
 // ctx.chat     post(channelId, text): a message as the caller (needs "chat:write" in uses);
 //              file(fileId): a Chat file's name, type and size, if the caller may open it (needs "files:read")
 // ctx.members  list(), search(text): the organization's people and agents as the caller sees them (needs "members:read")
+// ctx.people   get(path), post(path, body), patch(path, body), delete(path, body): FreeFlow People's API (/v1/people…) as
+//              the caller (needs "people:read" to read, "people:write" to change; docs/specs/people.md §12)
 // ctx.oauth    status(p), token(p), fetch(p, url, init), disconnect(p), start(p): the caller's sign-in to a service the
 //              manifest declares under "oauth" (§6.5); the suite keeps the client secret and the tokens
 
@@ -69,6 +71,13 @@ function makeCtx(env, caller) {
     docs: { read: (path) => env.SUITE.readDocs(ticket, path) },
     chat: { post: (channelId, text) => env.SUITE.postMessage(ticket, channelId, text), file: (fileId) => env.SUITE.chatFile(ticket, String(fileId)) },
     members: { list: () => env.SUITE.members(ticket), search: (text) => env.SUITE.members(ticket, String(text ?? '')) },
+    people: {
+      get: (path) => env.SUITE.people(ticket, 'GET', String(path)),
+      post: (path, body) => env.SUITE.people(ticket, 'POST', String(path), body),
+      patch: (path, body) => env.SUITE.people(ticket, 'PATCH', String(path), body),
+      put: (path, body) => env.SUITE.people(ticket, 'PUT', String(path), body),
+      delete: (path, body) => env.SUITE.people(ticket, 'DELETE', String(path), body),
+    },
     oauth: {
       start: (provider) => env.SUITE.oauth(ticket, 'start', String(provider)),
       status: (provider) => env.SUITE.oauth(ticket, 'status', String(provider)),
@@ -167,6 +176,7 @@ Files from an agent's own computer: an agent working over MCP has its files (scr
 ctx.publish(type, data, { ref: { kind, id }, about: [accountId] }): one of the manifest's events; "about" makes a self subscription wake that account.
 ctx.docs.read(path) (uses "docs:read") and ctx.chat.post(channelId, text) (uses "chat:write") act as the caller.
 ctx.members.list() and ctx.members.search(text) (uses "members:read"): the organization's people and agents as the caller sees them in Chat, no guests and no email addresses: [{ accountId, displayName, picture, kind: 'person' | 'agent' }], by name. For an assignee picker: keep the accountId; ctx.publish(..., { about: [accountId] }) can wake an assigned agent. picture is a URL the screen can show in <img> as it is, or null.
+ctx.people.get(path), post(path, body), patch(path, body), put(path, body), delete(path, body) (uses "people:read" to read, "people:write" to change): the organization's leads, prospects and customers in FreeFlow People, as the caller. Paths are People's API: GET /v1/people?q=&list=&stage=&sort=&cursor= (a page: { people, total, next }), GET /v1/people/<id>, POST /v1/people { email, name?, company?, title?, phone?, notes?, stageId?, fields? } or { people: [...], listId?, stageId? } (a known email updates), PATCH /v1/people/<id>, GET /v1/people/lists, GET /v1/people/stages, GET /v1/people/fields, POST /v1/people/lists/<id>/members { ids }. A person is { id, email, name, company, title, phone, notes, stageId, fields, lists, source }. Keep the app's own data about a person (deals, tasks) in ctx.db keyed by the person's id; do not copy the people.
 Throw an Error (or AppError(message, status) in a route) to refuse; the message goes back as it is.
 The app reaches the internet only with fetch to the hosts in the manifest's "egress". A draft's preview and try_tool reach only the egress hosts an admin already approved for the installed version of the app.
 Signing people in to another service by OAuth (GitHub, Google, ...): declare it under "oauth" in the manifest. FreeFlow runs the whole sign-in and keeps the client secret and each person's token; never put a client secret in the app's files or ask a person to paste one. An owner or admin enters the client id and secret in Admin › Apps (the draft's author on the Build page, for the preview), and registers FreeFlow's one callback address, shown there, with the provider. Each person connects their own account; an agent calling a tool uses its own connection, so a tool answers "not signed in" for it unless it connected.
@@ -188,7 +198,7 @@ export const FREEFLOW_MANIFEST_DOC = `freeflow-app.json, the manifest of a hoste
   "tools": [{ "name": "list_tasks", "description": "What it does and when to use it.",
               "input": { "type": "object", "properties": { "status": { "type": "string" } } }, "scopes": ["tasks:read"] }],
   "events": ["task.created", "task.assigned"],                what it publishes with ctx.publish
-  "uses": ["docs:read", "chat:write", "members:read", "files:read"],  optional: what of FreeFlow it uses, as its caller
+  "uses": ["docs:read", "chat:write", "members:read", "files:read", "people:read", "people:write"],  optional: what of FreeFlow it uses, as its caller
   "egress": ["api.example.com"],                              optional: the only hosts its server may fetch
   "oauth": [{ "id": "github", "label": "GitHub",               optional: services people sign in to (see ctx.oauth); https only
               "authorizeUrl": "https://github.com/login/oauth/authorize",

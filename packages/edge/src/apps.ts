@@ -28,6 +28,8 @@ export interface AppToolContext {
 
 /** The apps whose tools take a context of their own (mailTools.ts, calendarTools.ts), not an AppToolContext. */
 const OWN_CONTEXT = new Set(['mail', 'calendar']);
+/** The organization-scoped apps whose tools run on their object through an AppToolContext (Chat's and Docs' have their own doors). */
+const ORG_CONTEXT = new Set(['people']);
 
 export const manifestOf = (app: string): AppManifest | undefined => APP_MANIFESTS.find((m) => m.name === app);
 
@@ -44,14 +46,15 @@ export function namespaceOf(env: object, m: AppManifest): AppNamespace | undefin
 export const ownerOfId = (id: string): string | null => /^([A-Za-z0-9-]+):./.exec(id)?.[1] ?? null;
 
 /**
- * The tool contexts of the account-scoped apps with tools (Mail and Calendar aside), by app name, for the caller `who`
+ * The tool contexts of the account-scoped apps with tools (Mail and Calendar aside) and of People, by app name, for the caller `who`
  * resolves to (null: no account here, and each call answers 403 `no_account`). Apps the Worker has no binding for are left
  * out, so /mcp leaves their tools out (a runner's `needs`).
  */
 export function appToolContexts(env: object, who: () => Promise<CallerContext | null>, origin: string): Record<string, AppToolContext> {
   const out: Record<string, AppToolContext> = {};
   for (const m of APP_MANIFESTS) {
-    if (m.scope !== 'account' || !m.tools?.length || OWN_CONTEXT.has(m.name)) continue;
+    const scoped = m.scope === 'account' ? !OWN_CONTEXT.has(m.name) : ORG_CONTEXT.has(m.name);
+    if (!scoped || !m.tools?.length) continue;
     const ns = namespaceOf(env, m);
     if (!ns) continue;
     out[m.name] = {
@@ -59,7 +62,8 @@ export function appToolContexts(env: object, who: () => Promise<CallerContext | 
       fetch: async (path, init) => {
         const caller = await who();
         if (!caller?.account) return Response.json({ error: { code: 'no_account', message: `join an organization to use ${m.tab?.label ?? m.name.charAt(0).toUpperCase() + m.name.slice(1)}` } }, { status: 403 });
-        return ns.get(ns.idFromName(caller.account.id)).handle(new Request(`${origin}${path}`, init), caller);
+        const name = m.scope === 'account' ? caller.account.id : caller.account.organizationId || caller.organizationId || '';
+        return ns.get(ns.idFromName(name)).handle(new Request(`${origin}${path}`, init), caller);
       },
     };
   }

@@ -52,6 +52,7 @@ export interface HostedEnv {
   EVENTS?: DurableObjectNamespace<import('../events/object').Events>;
   ORG?: DurableObjectNamespace<import('../org/object').Org>;
   DOCS?: DurableObjectNamespace<import('../docs/object').Docs>;
+  PEOPLE?: DurableObjectNamespace<import('../people/object').People>;
   /** The apps domain the screens are served on (§6.1): `flowtoo.org`; `flowtoo.localhost:<port>` in local development. */
   APPS_DOMAIN?: string;
   /** `http` in local development; https otherwise. */
@@ -246,6 +247,29 @@ export class AppSuite extends WorkerEntrypoint<HostedEnv, AppProps> {
     const r = await this.org().postAsAppCaller({ organizationId: this.ctx.props.org, name: this.ctx.props.app, ticket, channelId: String(channelId), text: String(text).slice(0, 40_000), ...(this.ctx.props.dev ? { dev: this.ctx.props.dev } : {}) });
     if (!r.ok) throw new Error(r.error);
     return { id: r.id };
+  }
+
+  /**
+   * `people:read` / `people:write` (docs/specs/people.md §12): People's API (`/v1/people…`) as the caller, through the
+   * People object's own checks. A read needs either use, anything else `people:write`. Answers the JSON (an export, its text).
+   */
+  async people(ticket: string, method: string, path: string, body?: unknown): Promise<unknown> {
+    const m = String(method || 'GET').toUpperCase();
+    const p = String(path);
+    if (!/^\/v1\/people(\/[A-Za-z0-9_/.-]*)?(\?[^#\s]*)?$/.test(p)) throw new Error('people reaches /v1/people paths only, as People\'s API names them');
+    if (!['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(m)) throw new Error(`people: no method ${m}`);
+    const who = await this.org().peopleCallerForApp({ organizationId: this.ctx.props.org, name: this.ctx.props.app, ticket, write: m !== 'GET', ...(this.ctx.props.dev ? { dev: this.ctx.props.dev } : {}) });
+    if (!who.ok) throw new Error(who.error);
+    if (!this.env.PEOPLE) throw new Error('People is not here');
+    const caller = { user: { id: who.userId, email: who.email }, token: null, authKind: null, ip: '', organizationId: this.ctx.props.org, account: who.account, app: this.ctx.props.app } as unknown as import('../org/routes/compat').CallerContext;
+    const res = await this.env.PEOPLE.get(this.env.PEOPLE.idFromName(this.ctx.props.org)).handle(new Request(`https://suite.invalid${p}`, {
+      method: m, ...(body !== undefined && m !== 'GET' ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    }), caller);
+    const text = await res.text();
+    let answer: unknown = text;
+    try { answer = JSON.parse(text); } catch { /* an export: CSV text */ }
+    if (!res.ok) throw new Error((answer as { error?: { message?: string } } | null)?.error?.message ?? `People answered ${res.status}`);
+    return answer;
   }
 
   /** `members:read`: the organization's people and agents as the caller sees them (no emails, no guests), or those matching `search`. */

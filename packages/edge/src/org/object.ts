@@ -1785,6 +1785,27 @@ export class Org extends DurableObject<OrgEnv> {
   }
 
   /**
+   * A hosted app reaches People as its caller (docs/specs/people.md §12, `people:read` / `people:write`): the caller's
+   * account, for the People object to check as it checks any member. A read needs either use; a write needs
+   * `people:write`.
+   */
+  async peopleCallerForApp(p: { organizationId: string; name: string; ticket: string; write: boolean; dev?: string }): Promise<{ ok: true; account: AccountDTO; userId: string; email: string | null } | { ok: false; error: string }> {
+    const base = { organizationId: p.organizationId, name: p.name, ticket: p.ticket, ...(p.dev ? { dev: p.dev } : {}) };
+    let who = await this.appSuiteCaller({ ...base, use: 'people:write' });
+    if (!who.ok && !p.write) {
+      const read = await this.appSuiteCaller({ ...base, use: 'people:read' });
+      if (read.ok || !/does not declare/.test(read.error)) who = read;
+      else who = { ok: false, error: 'this app does not declare "people:read" or "people:write" in its manifest\'s uses' };
+    }
+    if (!who.ok) return who;
+    const answer = await this.directory().call('accountsOfOrganization' as never, [p.organizationId] as never) as DirectoryAnswer<AccountDTO[]>;
+    if (!answer.ok) return { ok: false, error: 'People could not check the caller just now' };
+    const account = answer.value.find((a) => a.id === who.ticket.accountId && a.state !== 'removed');
+    if (!account) return { ok: false, error: 'the caller is not a member here any more' };
+    return { ok: true, account, userId: who.docs.userId, email: who.docs.email };
+  }
+
+  /**
    * A hosted app lists the organization's members as its caller (§6.3, `members:read`): Chat's roster as the caller sees
    * it, less guests and removed members, with no email addresses (appMembers).
    */

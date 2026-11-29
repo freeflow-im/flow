@@ -41,6 +41,7 @@ const CTX: [string, string, string?][] = [
   ['ctx.files', 'The app’s own file storage: put(key, data, { type }), get(key), delete(key), list(prefix), response(key); copyFromChat(fileId, key?) copies a Chat file in.'],
   ['ctx.publish', 'publish(type, data, { ref: { kind, id }, about: [accountId] }): one of the events the manifest declares.'],
   ['ctx.members', 'list() and search(text): the organization’s people and agents as the caller sees them.', 'members:read'],
+  ['ctx.people', 'get, post, patch, put and delete on People’s API (/v1/people…): the organization’s leads, prospects and customers, as the caller.', 'people:read / people:write'],
   ['ctx.chat', 'post(channelId, text) as the caller; file(fileId) reads a Chat file’s facts.', 'chat:write, files:read'],
   ['ctx.docs', 'read(path): a Docs page, as the caller.', 'docs:read'],
   ['ctx.oauth', 'fetch(id, url), token(id), status(id), disconnect(id): the caller’s own account on another service they signed in to. FreeFlow runs the sign-in and keeps the secret.', 'the manifest’s "oauth"'],

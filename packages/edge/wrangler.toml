@@ -176,6 +176,13 @@ class_name = "Contacts"
 tag = "v8"
 new_sqlite_classes = ["Contacts"]
 
+# FreeFlow People (docs/specs/people.md): one object per organization (`idFromName(organizationId)`), the organization's
+# leads, prospects and customers, its lists and its stages (src/people/object.ts). Its screen is a view of Contacts.
+[[durable_objects.bindings]]
+name = "PEOPLE"
+class_name = "People"
+
+
 # Hosted user apps (docs/specs/user-apps.md §7.2, §8; decision_log 2026-11-17): LOADER loads an app version's server code
 # into an isolate of its own; APP_STORE is its data, one object per app and organization (`idFromName("<app>:<org>")`),
 # reached by the app only through the AppDb entrypoint (src/apps/hosted.ts). `enable_ctx_exports` above lets the Worker
@@ -200,6 +207,11 @@ class_name = "MeetingAgent"
 [[migrations]]
 tag = "v10"
 new_sqlite_classes = ["MeetingAgent"]
+
+# People (src/people/object.ts; binding above, beside CONTACTS). Migrations stay in tag order: a new one goes last.
+[[migrations]]
+tag = "v11"
+new_sqlite_classes = ["People"]
 
 # Wake jobs (src/events/object.ts, platform.md §5.2): the Events object sends each job's check to flow-jobs, delayed by
 # JOBS_ACK_DELAY_SECONDS (default 60); the Worker's `queue` handler (src/index.ts) asks the Events object, which delivers

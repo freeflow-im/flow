@@ -326,6 +326,32 @@ export const APP_MANIFESTS: AppManifest[] = [
     events: ['contacts.changed'],
   },
   {
+    // People (docs/specs/people.md): the organization's leads, prospects and customers. One object per organization; no
+    // page of its own: its screen is the People view of Contacts (/contacts/?view=people), kept apart from the person's
+    // own contacts (§2).
+    name: 'people',
+    scope: 'organization',
+    object: { className: 'People', migrationTag: 'v11' },
+    routes: 'people',
+    kinds: [
+      { kind: 'person', resolve: 'app', address: '/contacts/?person={id}', icon: '🧑‍💼', label: 'Person' },
+      { kind: 'list', container: true, resolve: 'app', address: '/contacts/?people_list={id}', icon: '🗂️', label: 'People list' },
+    ],
+    // Its tools, by name (their definitions: @flow/shared/tools, platform.md §5.4).
+    tools: ['list_people', 'find_person', 'list_people_lists', 'add_people', 'update_person', 'create_people_list', 'add_to_people_list', 'remove_from_people_list', 'import_people_csv'],
+    scopes: [
+      {
+        id: 'people',
+        label: "People: see and change the organization's people",
+        detail: "The organization's leads, prospects and customers in FreeFlow People: list and search them, add and change them, put them on lists and import them from CSV.",
+        readOnly: { label: "People: see the organization's people", detail: "The organization's leads, prospects and customers in FreeFlow People: list and search them, with their lists and stages." },
+        scopes: ['people:read', 'people:write'],
+        checkedByDefault: true,
+      },
+    ],
+    events: ['people.changed', 'people.lists.changed'],
+  },
+  {
     // Installed apps (docs/specs/user-apps.md, phase 1): the page that shows one in a frame (/apps/<name>), and the consent
     // page's group for their tools at /mcp. The apps themselves are data, per organization (the Org object's user_apps),
     // and their tabs come from GET /v1/workspaces/:id/apps (routes/userApps.ts). No object of its own.
