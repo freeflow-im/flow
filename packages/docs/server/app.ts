@@ -38,6 +38,7 @@ import { AuthService, RESET_TTL_MS, SESSION_TTL_MS, VERIFY_TTL_MS, validateCrede
 import { Backup } from '#runtime/local/backup';
 import { r2FromEnv, S3ObjectStore, type ObjectStore } from '#runtime/local/blob';
 import { openDb, type DB } from './db.ts';
+import { uploadOf, Uploads } from './uploads.ts';
 import { EXPORT_FORMATS, ExportError, exportAll, exportFile, exportFolder, imageSource, loadFile, type ExportFormat } from './export.ts';
 import { appName, ORIGIN_MARK } from '../shared/brand.ts';
 import { openGettingStarted } from './gettingStarted.ts';
@@ -373,6 +374,7 @@ export async function buildApp(opts: AppOptions) {
   const storedFiles = folder ? new LocalFileStore(db, folder) : new FileStore(db, path.join(opts.dataDir, 'files'));
   await storedFiles.init();
   const folders: Folders = folder ? new LocalFolders(folder) : new FolderStore(db);
+  const uploads = new Uploads(db, sheets, storedFiles);
   // Every save and upload also goes to the object store, and a daily pass snapshots the database and
   // re-uploads anything missing (backup.ts). Restore with `npm run r2 restore <dir>`.
   const blob = opts.local ? null : opts.blob === undefined ? (() => { const cfg = r2FromEnv(); return cfg ? new S3ObjectStore(cfg) : null; })() : opts.blob;
@@ -2651,6 +2653,25 @@ export async function buildApp(opts: AppOptions) {
       const { body, files, problems } = await exportFolder({ sheets, files: storedFiles, folders }, req.scope, req.folder, imageSource(images, req.viewer), req.viewer);
       req.log.info({ folder: req.folder, files, problems: problems.length }, 'downloaded folder');
       return attachment(reply, `${req.folder ? folderName(req.folder) : 'Files'}.zip`, 'application/zip').send(body);
+    });
+
+    // Whether the request's folder already holds this upload: the same file name and the same bytes (server/uploads.ts).
+    // The browser asks before uploading and skips a file that is there already.
+    r.get('/api/library/upload-match', async (req, reply) => {
+      const upload = uploadOf(req.query);
+      if (!upload) return reply.code(400).send({ error: 'Say the file name, size and SHA-256.' });
+      const problem = folders.problem?.(req.scope, req.folder);
+      if (problem) return reply.code(403).send({ error: problem });
+      return { match: await uploads.match(req.viewer, req.scope, req.folder, upload) };
+    });
+
+    // Note the upload a document was just imported from, so the same file is not imported into its folder again.
+    r.post('/api/library/upload-record', async (req, reply) => {
+      const body = (req.body ?? {}) as { id?: unknown };
+      const upload = uploadOf(body);
+      if (!upload) return reply.code(400).send({ error: 'Say the file name, size and SHA-256.' });
+      if (!isFileId(body.id) || !uploads.record(req.viewer, body.id, upload)) return reply.code(404).send({ error: 'File not found' });
+      return { ok: true };
     });
 
     // Move a document (any kind) or a stored file into the request's folder.

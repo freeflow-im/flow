@@ -29,6 +29,7 @@ import { ScratchPadTile } from '../components/ScratchPadTile.tsx';
 import { openFromRecents } from './OpenLocalFile.tsx';
 import { FilePreviewFrame } from '../components/FilePreviewFrame.tsx';
 import { runImports, type ImportQueue } from '../importQueue.ts';
+import { uploadKeyOf } from '../uploadKey.ts';
 import { checkImportFile, imageTypeOf, isKnownImport, isCsvFile, isHtmlFile, isImageFile, isMarkdownFile, isPdfFile, isPowerPointFile, isVideoFile, isWordFile, titleFromFileName } from '../importFile.ts';
 import { csvTitle } from '../../../shared/csv.ts';
 import { cleanFolderPath, folderTrail } from '../../../shared/folders.ts';
@@ -406,11 +407,14 @@ function FileList() {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
 
-  /** Stores one imported file in this folder; resolves to the page that opens it, or null for a file only listed. */
-  const storeImport = async (file: File): Promise<{ to: string; warnings?: string[] } | null> => {
+  /**
+   * Stores one imported file in this folder; resolves to the page that opens it (none for a file only listed), and
+   * for a file the app made a document of, that document's id.
+   */
+  const storeImport = async (file: File): Promise<{ to?: string; warnings?: string[]; docId?: string }> => {
     if (isPowerPointFile(file)) {
       const { deck, warnings } = await api.importPptx(file, titleFromFileName(file.name), newPlace);
-      return { to: `/d/${deck.id}`, warnings };
+      return { to: `/d/${deck.id}`, warnings, docId: deck.id };
     }
     if (isVideoFile(file)) {
       // Stored as the file it is and played in its own page.
@@ -433,25 +437,47 @@ function FileList() {
     }
     if (isWordFile(file)) {
       const { doc, warnings } = await api.importDocx(file, titleFromFileName(file.name), newPlace);
-      return { to: `/doc/${doc.id}`, warnings };
+      return { to: `/doc/${doc.id}`, warnings, docId: doc.id };
     }
     if (isMarkdownFile(file)) {
       const text = await file.text();
       const { doc } = await api.createMarkdown(markdownTitle(text, file.name), text, newPlace);
-      return { to: `/md/${doc.id}` };
+      return { to: `/md/${doc.id}`, docId: doc.id };
     }
     if (isCsvFile(file)) {
       // Stored as the CSV file it is, and opened in the spreadsheet editor.
       const { sheet } = await api.importCsv(csvTitle(file.name), await file.text(), newPlace);
-      return { to: `/s/${sheet.id}` };
+      return { to: `/s/${sheet.id}`, docId: sheet.id };
     }
     if (!isKnownImport(file)) {
       // Any other file is kept as it is: it is listed here, to download, move or delete, but not opened.
       await api.uploadFile(file.name, new Blob([file], { type: 'application/octet-stream' }), newPlace);
-      return null;
+      return {};
     }
     const { sheet, warnings } = await api.importXlsx(file, titleFromFileName(file.name), newPlace);
-    return { to: `/s/${sheet.id}`, warnings };
+    return { to: `/s/${sheet.id}`, warnings, docId: sheet.id };
+  };
+
+  const [importQueue, setImportQueue] = useState<ImportQueue | null>(null);
+  /**
+   * Stores an upload unless this folder already has it: a file of the same name and the same bytes (server/uploads.ts)
+   * is not added again, and 'skipped' is said instead. Web only: the desktop app's folder numbers a copy.
+   */
+  const addImport = async (file: File): Promise<Awaited<ReturnType<typeof storeImport>> | 'skipped'> => {
+    const key = local ? null : await uploadKeyOf(file);
+    // A check that fails (an older server, say) does not stop the upload: it is added as before.
+    if (key && (await api.uploadMatch(newPlace, key).catch(() => null))?.match) return 'skipped';
+    const stored = await storeImport(file);
+    // Before the document opens (and can be saved): the record counts only while the document is as imported.
+    if (key && stored.docId) await api.uploadRecord(newPlace, stored.docId, key).catch(() => {});
+    return stored;
+  };
+
+  /** Says that a file was not added because the folder has it already: the progress card, closing itself. */
+  const showSkipped = (name: string) => {
+    const q: ImportQueue = [{ name, state: 'skipped' }];
+    setImportQueue(q);
+    setTimeout(() => setImportQueue((cur) => (cur === q ? null : cur)), 4000);
   };
 
   /** One file: imported, then opened (a file that only gets listed is not). */
@@ -461,8 +487,12 @@ function FileList() {
     setError(null);
     setImporting(file.name);
     try {
-      const opened = await storeImport(file);
-      if (opened) return navigate(opened.to, opened.warnings ? { state: { importWarnings: opened.warnings } } : undefined);
+      const opened = await addImport(file);
+      if (opened === 'skipped') {
+        setImporting(null);
+        return showSkipped(file.name);
+      }
+      if (opened.to) return navigate(opened.to, opened.warnings ? { state: { importWarnings: opened.warnings } } : undefined);
       setImporting(null);
       await load();
     } catch (e) {
@@ -472,7 +502,6 @@ function FileList() {
   };
 
   /** Several files dropped at once: imported one after another into this folder, with the progress card; none is opened. */
-  const [importQueue, setImportQueue] = useState<ImportQueue | null>(null);
   const importFiles = async (files: File[]) => {
     setError(null);
     const q = await runImports(
@@ -480,14 +509,14 @@ function FileList() {
       async (file) => {
         const problem = checkImportFile(file);
         if (problem) throw new Error(problem);
-        await storeImport(file);
+        if ((await addImport(file)) === 'skipped') return 'skipped';
         void load(false); // each file shows up in the list as it arrives
       },
       setImportQueue,
     );
     await load();
-    // A clean run closes itself; one with a failure stays until closed, so its reasons can be read.
-    if (q.every((i) => i.state === 'done')) setTimeout(() => setImportQueue((cur) => (cur === q ? null : cur)), 4000);
+    // A clean run closes itself (a file already there is no failure); one with a failure stays until closed, so its reasons can be read.
+    if (q.every((i) => i.state !== 'failed')) setTimeout(() => setImportQueue((cur) => (cur === q ? null : cur)), 4000);
   };
 
   // The folder's folders, and its spreadsheets, presentations, documents, Markdown documents and stored files in one list.

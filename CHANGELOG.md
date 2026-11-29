@@ -12,6 +12,7 @@ This file keeps two things:
 
 ## Parity
 
+- **Skipping an upload a Docs folder already has is on web and desktop only (2026-11-28, Taskboard task 57).** It is in the suite's Docs file list, which macOS and iOS open in the browser (deliberate). The MCP Docs desktop app keeps numbering a copy (`notes 2.md`, deliberate), and the ChatGPT plugin's library, which uploads through its own ticket route, still adds a second file (gap to close).
 - **Shrinking or hiding your own video in a meeting is on web and desktop only (2026-11-28, Taskboard task 59).** The Shrink button is on the Meet room's own tile, which macOS and iOS open in the browser (closes with Meet phase 6, native call screens).
 - **Dropping several files on a Docs folder at once is on web and desktop only (2026-11-28, Taskboard task 55).** The file list is the suite's Docs app, which macOS and iOS open in the browser (deliberate, as for the rest of Docs).
 - **The FreeFlow Browser side panel is Chrome only (2026-11-26, Taskboard task 54).** It is a Chrome extension: the panel is the suite's `/home/browser` page framed by the extension, so the desktop shell, macOS and iOS have no way to show it (deliberate; the same chat is in every client's assistant).

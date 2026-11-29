@@ -564,9 +564,15 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.import-queue-error {
+.import-queue-error,
+.import-queue-note {
   grid-column: 2;
   font-size: 12px;
+}
+/* The folder had the same file already: not added again, and not a failure. */
+.import-queue-item.skipped .import-queue-state,
+.import-queue-note {
+  color: var(--muted);
 }
 .spinner.small {
   display: inline-block;
