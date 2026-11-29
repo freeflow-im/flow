@@ -21,7 +21,23 @@ export const DEFAULT_STAGES = ['Lead', 'Prospect', 'Customer'] as const;
 // ---- the built-in fields --------------------------------------------------------------------------------------------
 
 /** The fields every person has, as an import maps columns to them. `name` and `email` are fixed (§3.3). */
-export const BUILT_IN = ['email', 'name', 'company', 'title', 'phone', 'website', 'timezone', 'avatarUrl', 'notes'] as const;
+export const BUILT_IN = ['email', 'name', 'company', 'title', 'phone', 'website', 'timezone', 'avatarUrl', 'source', 'createdAt', 'notes'] as const;
+
+/** How long a source may be: a short label (`website`, `conference`, `import`). */
+export const MAX_SOURCE = 60;
+
+/**
+ * A date and time someone wrote (an ISO time, `2026-08-19`, `8/19/2026`, or anything Date reads) as epoch ms; null when
+ * it is not one, or before 1970, or more than a day ahead (a creation date is never in the future).
+ */
+export function dateTime(s: string, now = Date.now()): number | null {
+  const t = s.trim();
+  if (!t || t.length > 40) return null;
+  const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t);
+  const ms = us ? Date.parse(`${us[3]}-${us[1]!.padStart(2, '0')}-${us[2]!.padStart(2, '0')}T00:00:00Z`)
+    : /^\d{4}-\d{2}-\d{2}$/.test(t) ? Date.parse(`${t}T00:00:00Z`) : Date.parse(t);
+  return Number.isFinite(ms) && ms >= 0 && ms <= now + 86_400_000 ? ms : null;
+}
 export type BuiltIn = (typeof BUILT_IN)[number];
 
 /** A web address as stored: http or https, a bare `example.com` given https; null when it is not one. */
@@ -46,6 +62,8 @@ export function builtInValue(field: Exclude<BuiltIn, 'email'>, raw: string): str
     case 'website':
     case 'avatarUrl': return webAddress(v);
     case 'timezone': return timeZone(v);
+    case 'source': return v.slice(0, MAX_SOURCE) || null;
+    case 'createdAt': { const ms = dateTime(v); return ms === null ? null : new Date(ms).toISOString(); }
     case 'notes': return v.slice(0, 10_000);
     case 'phone': return v.slice(0, 60);
     default: return v.slice(0, 200);
@@ -56,6 +74,7 @@ const BUILT_IN_PROBLEM: Partial<Record<BuiltIn, string>> = {
   website: 'not a web address',
   avatarUrl: 'not a web address (http or https)',
   timezone: 'not a time zone (write it as America/New_York, Europe/London or UTC)',
+  createdAt: 'not a date in the past (write it as 2026-08-19 or 2026-08-19T15:05:00Z)',
 };
 
 const Email = z.string().trim().toLowerCase().email().max(320);
@@ -158,6 +177,14 @@ export const PersonInput = z.object({
   website: checked('website').optional(),
   timezone: checked('timezone').optional(),
   avatarUrl: checked('avatarUrl').optional(),
+  /** Where they came from, in a word or two; left out, the write's own (manual, import, agent, app:<name>). */
+  source: text(MAX_SOURCE).optional(),
+  /** When they were first known (a date or an ISO time), for a person brought from another system; left out, now. */
+  createdAt: z.string().max(40).transform((s, ctx) => {
+    const ms = dateTime(s);
+    if (ms === null) { ctx.addIssue({ code: 'custom', message: BUILT_IN_PROBLEM.createdAt! }); return z.NEVER; }
+    return ms;
+  }).optional(),
   notes: z.string().max(10_000).optional(),
   stageId: z.string().max(40).nullable().optional(),
   fields: z.record(z.string(), z.union([z.string().max(2000), z.number(), z.null()])).optional(),
@@ -257,7 +284,8 @@ export type ColumnTarget = BuiltIn | 'first_name' | 'last_name' | `field:${strin
 const norm = (h: string) => h.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 export const BUILT_IN_LABEL: Record<Exclude<BuiltIn, 'email'>, string> = {
-  name: 'Name', company: 'Company', title: 'Title', phone: 'Phone', website: 'Website', timezone: 'Timezone', avatarUrl: 'Avatar URL', notes: 'Notes',
+  name: 'Name', company: 'Company', title: 'Title', phone: 'Phone', website: 'Website', timezone: 'Timezone', avatarUrl: 'Avatar URL',
+  source: 'Source', createdAt: 'Created', notes: 'Notes',
 };
 
 const GUESSES: [RegExp, ColumnTarget][] = [
@@ -271,6 +299,8 @@ const GUESSES: [RegExp, ColumnTarget][] = [
   [/^(website|web site|web|url|homepage|home page|site|web address)$/, 'website'],
   [/^(time ?zone|tz|time zone name)$/, 'timezone'],
   [/^(avatar|avatar url|photo|photo url|picture|picture url|profile picture|profile photo|image|image url)$/, 'avatarUrl'],
+  [/^(source|lead source|origin|channel|utm source|how they found us|referr?al source)$/, 'source'],
+  [/^(created|created at|created on|date created|creation date|added|added on|date added|signed up|sign ?up date|signup at|user created|joined|join date|joined at|date joined)$/, 'createdAt'],
   [/^(notes?|comments?|description)$/, 'notes'],
 ];
 
@@ -386,7 +416,7 @@ export function checkMapping(raw: string[], columns: number, defs: FieldDef[]): 
   for (const t of raw) {
     if (fixed.has(t)) continue;
     if (t.startsWith('field:') && keys.has(t.slice(6))) continue;
-    return { ok: false, error: `mapping: ${t} is not a field (use email, name, company, title, phone, website, timezone, avatarUrl, notes, first_name, last_name, field:<key>, new or skip)` };
+    return { ok: false, error: `mapping: ${t} is not a field (use email, name, company, title, phone, website, timezone, avatarUrl, source, createdAt, notes, first_name, last_name, field:<key>, new or skip)` };
   }
   const once = raw.filter((t) => t !== 'new' && t !== 'skip');
   const twice = once.find((t, i) => once.indexOf(t) !== i);

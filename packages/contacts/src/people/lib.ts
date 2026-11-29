@@ -15,6 +15,8 @@ export function targetOptions(fields: FieldDef[]): { value: string; label: strin
     { value: 'website', label: 'Website' },
     { value: 'timezone', label: 'Timezone' },
     { value: 'avatarUrl', label: 'Avatar URL' },
+    { value: 'source', label: 'Source' },
+    { value: 'createdAt', label: 'Created date' },
     { value: 'notes', label: 'Notes' },
     ...fields.map((f) => ({ value: `field:${f.key}`, label: f.label })),
     { value: 'new', label: 'New field' },
@@ -56,10 +58,18 @@ export const stageName = (stages: Stage[], id: string | null): string => (id ? s
 
 export const showValue = (v: FieldValue | undefined): string => (v === null || v === undefined ? '' : String(v));
 
-/** "Added 3 Nov 2026 by Ann, from an import". */
+/** "Added 3 Nov 2026 by Ann · changed 29 Nov 2026": the created date (which an import may set) and the last change. */
 export function addedLine(p: Person, nameOf: (accountId: string) => string | undefined): string {
-  const when = new Date(p.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   const who = p.createdBy ? nameOf(p.createdBy) : undefined;
-  const how = p.source === 'import' ? 'from an import' : p.source === 'agent' ? 'by an agent' : p.source.startsWith('app:') ? `by the ${p.source.slice(4)} app` : 'by hand';
-  return `Added ${when}${who ? ` by ${who}` : ''}, ${how}`;
+  return `Added ${day(p.createdAt)}${who ? ` by ${who}` : ''} · changed ${day(p.updatedAt)}`;
+}
+
+/** How a source reads in the panel: the automatic ones in words, any other as it was written. */
+export function sourceLabel(source: string): string {
+  if (source === 'manual') return 'Added by hand';
+  if (source === 'import') return 'Import';
+  if (source === 'agent') return 'An agent';
+  if (source.startsWith('app:')) return `The ${source.slice(4)} app`;
+  return source;
 }
