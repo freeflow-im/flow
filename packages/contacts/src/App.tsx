@@ -1,6 +1,8 @@
-// FreeFlow Contacts: the suite bar, a search box, the merged list grouped by source on the left, the open contact's card on
-// the right with its addresses as chips (a member's opens a DM in Chat, any other is copied), add, edit and delete for the
-// person's own contacts, and the switch that shares them with the organization.
+// FreeFlow Contacts: the suite bar, then a switch between My contacts and People (docs/specs/people.md §11).
+// My contacts: a search box, the merged list grouped by source on the left, the open contact's card on the right with its
+// addresses as chips (a member's opens a DM in Chat, any other is copied), add, edit and delete for the person's own
+// contacts, and the switch that shares them with the organization. People: the organization's leads, prospects and
+// customers (people/PeopleView.tsx), kept apart from the person's own contacts.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, MessageSquare, Plus, Trash2, UserRound } from 'lucide-react';
@@ -10,6 +12,8 @@ import { ContactsSuiteBar } from './components/ContactsSuiteBar';
 import { GuestsChatOnly, NoOrganization } from './components/NoOrganization';
 import { useOrganizations } from './hooks/organization';
 import { chipAction, groupContacts, type Contact } from './lib/contacts';
+import { PeopleView } from './people/PeopleView';
+import { readLocation, writeLocation, type PeopleLocation } from './people/lib';
 
 const blank: ContactFields = { name: '', emails: [], phone: '', orgName: '', notes: '' };
 const fieldsOf = (c: Contact): ContactFields => ({ name: c.name, emails: c.emails, phone: c.phone ?? '', orgName: c.orgName ?? '', notes: c.notes ?? '' });
@@ -30,6 +34,19 @@ export function App() {
   const list = useQuery({ queryKey: ['contacts', 'list', org], queryFn: contactsApi.list, enabled: !!org });
   const shared = useQuery({ queryKey: ['contacts', 'shared', org], queryFn: contactsApi.shared, enabled: !!org });
   const [q, setQ] = useState('');
+  const [peopleQ, setPeopleQ] = useState('');
+  const [loc, setLoc] = useState<PeopleLocation>(() => readLocation(window.location.search));
+  const go = (next: PeopleLocation) => {
+    setLoc(next);
+    window.history.replaceState(null, '', `${window.location.pathname}${writeLocation(window.location.search, next)}`);
+  };
+  useEffect(() => {
+    const onPop = () => setLoc(readLocation(window.location.search));
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const people = loc.view === 'people';
+  const nameOf = (accountId: string) => contacts.find((c) => c.accountId === accountId)?.name;
   const [openId, setOpenId] = useState<string | null>(() => new URLSearchParams(window.location.search).get('contact'));
   const [editing, setEditing] = useState<{ id: string | null; fields: ContactFields } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -60,7 +77,9 @@ export function App() {
     }
   }
 
-  const search = { value: q, onChange: setQ, onSubmit: setQ, placeholder: 'Search contacts' };
+  const search = people
+    ? { value: peopleQ, onChange: setPeopleQ, onSubmit: setPeopleQ, placeholder: 'Search people' }
+    : { value: q, onChange: setQ, onSubmit: setQ, placeholder: 'Search contacts' };
   // A guest's request is refused (403 guest): guests use Chat only (docs/specs/workspace-admin.md §6.5).
   const guest = list.error instanceof ContactsApiError && list.error.code === 'guest';
   return (
@@ -71,6 +90,32 @@ export function App() {
       ) : organizations.ready && !org ? (
         <NoOrganization />
       ) : (
+        <>
+        <nav className="flex shrink-0 gap-1 border-b border-hairline px-3 py-1.5" aria-label="Contacts or People" data-testid="contacts-switch">
+          {([['contacts', 'My contacts'], ['people', 'People']] as const).map(([view, label]) => (
+            <button
+              key={view}
+              className={`rounded-md px-3 py-1 text-sm ${loc.view === view ? 'bg-primary-tint font-semibold text-primary-deep' : 'text-muted hover:bg-hover'}`}
+              aria-current={loc.view === view ? 'page' : undefined}
+              onClick={() => go({ view, person: null, list: null })}
+              data-testid={`switch-${view}`}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        {people && org ? (
+          <PeopleView
+            org={org}
+            isAdmin={organizations.active?.role === 'owner' || organizations.active?.role === 'admin'}
+            q={peopleQ}
+            onQuery={setPeopleQ}
+            list={loc.list}
+            person={loc.person}
+            onOpen={(l) => go({ view: 'people', ...l })}
+            nameOf={nameOf}
+          />
+        ) : (
         <div className="flex min-h-0 flex-1">
           <aside className="flex w-80 shrink-0 flex-col border-r border-hairline bg-panel">
             <div className="flex items-center gap-2 p-3">
@@ -146,6 +191,8 @@ export function App() {
             )}
           </main>
         </div>
+        )}
+        </>
       )}
     </div>
   );

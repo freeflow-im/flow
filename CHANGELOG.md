@@ -12,6 +12,7 @@ This file keeps two things:
 
 ## Parity
 
+- **People is on web and desktop only (2026-11-29, Taskboard task 60).** The People view is in the suite's Contacts app, which macOS and iOS do not have; agents reach the same people through the MCP tools (deliberate, as for the rest of Contacts).
 - **Skipping an upload a Docs folder already has is on web and desktop only (2026-11-28, Taskboard task 57).** It is in the suite's Docs file list, which macOS and iOS open in the browser (deliberate). The MCP Docs desktop app keeps numbering a copy (`notes 2.md`, deliberate), and the ChatGPT plugin's library, which uploads through its own ticket route, still adds a second file (gap to close).
 - **Shrinking or hiding your own video in a meeting is on web and desktop only (2026-11-28, Taskboard task 59).** The Shrink button is on the Meet room's own tile, which macOS and iOS open in the browser (closes with Meet phase 6, native call screens).
 - **Dropping several files on a Docs folder at once is on web and desktop only (2026-11-28, Taskboard task 55).** The file list is the suite's Docs app, which macOS and iOS open in the browser (deliberate, as for the rest of Docs).

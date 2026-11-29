@@ -2269,3 +2269,11 @@ one-recipient MCP correction).
   again when the bytes arrive. Used ids are kept in memory, as door keys are (a restart could allow a second use by
   the same caller, to the same route, within the five minutes).
 
+## 2026-11-29 — People: the organization's leads, prospects and customers (`docs/specs/people.md` §2)
+
+- **People and lists belong to the organization**, not to one account, and are kept apart from each person's own
+  Contacts (operator rulings, Scott). Their screen is a view of the Contacts app for now.
+- **One set of stages for the whole organization** (Lead, Prospect, Customer to start); a person has one or none, and
+  every list uses the same set.
+- **Community email leaves Chat completely**; the old Chat behaviour need not be kept. Its renderer and send loop are a
+  broadcast module of their own that Chat does not know about; newsletter sending to People lists is a later phase.
