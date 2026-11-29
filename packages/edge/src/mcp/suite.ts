@@ -21,6 +21,7 @@ import type { AppToolContext } from '../apps';
 import { CHAT_INSTRUCTIONS, type ChatToolContext } from '../chat/mcpTools.ts';
 import { MEET_INSTRUCTIONS, type MeetToolContext } from '../meet/mcpTools.ts';
 import { searchableApps, type SearchToolContext } from './search.ts';
+import { ADMIN_GUIDANCE, ADMIN_TOOLS, AdminToolError, runAdminTool, type AdminToolContext } from '../assistant/adminTools.ts';
 
 export interface McpRequestCaller {
   userId: string;
@@ -72,6 +73,8 @@ export interface SuiteDeps {
   apps?: Record<string, AppToolContext>;
   /** The tools of the apps installed in the organization that the caller may use (user-apps.md §3.3). */
   userAppTools?: DoorTool[];
+  /** The admin tools (agents.md §1.4): a personal agent granted `admin:tools`, whose person is an owner or admin. */
+  admin?: AdminToolContext;
 }
 
 /** The newest version of the tools; /mcp serves it (the ChatGPT plugin's /mcp keeps version 1 on its own host). */
@@ -152,6 +155,24 @@ function registerRunners(mcp: McpServer, tools: DoorTool[], ctx: RunnerContext):
   }
 }
 
+/** The admin tools (assistant/adminTools.ts), each run as the person through the Admin app's /v1 routes. */
+function registerAdmin(mcp: McpServer, admin: AdminToolContext): void {
+  for (const t of ADMIN_TOOLS) {
+    const destructive = !!t.confirm;
+    const readOnly = /^admin_(get|list|read)_/.test(t.name);
+    mcp.registerTool(t.name, { description: t.description, inputSchema: t.shape as never, annotations: { readOnlyHint: readOnly, destructiveHint: destructive } as never }, (async (args: Record<string, unknown>) => {
+      try {
+        const text = await runAdminTool(t.name, args ?? {}, admin);
+        return { content: [{ type: 'text' as const, text }] };
+      } catch (e) {
+        if (e instanceof AdminToolError) return toolError(e.message);
+        console.error(`mcp ${t.name}: ${(e as Error).message}`);
+        return toolError('That could not be done just now. Try again in a moment.');
+      }
+    }) as never);
+  }
+}
+
 /** The options Docs' tools are described and run with on the suite's host, the same in the Worker and the Docs object. */
 export const docsToolOptions = (version: McpVersion, caller: Pick<McpRequestCaller, 'orgId' | 'origin'>) => ({
   bundle: () => {
@@ -201,7 +222,7 @@ export async function handleSuiteMcp(request: Request, caller: McpRequestCaller,
   const runnable = [...access.mail, ...access.calendar, ...access.events, ...access.others].filter((t) => t.definition.name !== 'search');
   const allowed = new Set([...access.docs, ...runnable.map((t) => t.definition.name)]);
   if (!searchableApps(allowed).length) access.others = access.others.filter((t) => t.definition.name !== 'search');
-  const instructions = suiteInstructions(version, access);
+  const instructions = [suiteInstructions(version, access), deps.admin ? `Admin: the user is an owner or admin of this organization, and you have the admin_* tools.\n${ADMIN_GUIDANCE.join('\n')}` : ''].filter(Boolean).join('\n');
   // ChatGPT and newer clients speak 2026-07-28 (no initialize: server/discover); the SDK speaks 2025-11-25.
   if (isDiscover(body)) return json(200, discoverResult(body, info, { tools: { listChanged: true } }, instructions));
   const headers = new Headers(request.headers);
@@ -250,6 +271,7 @@ export async function handleSuiteMcp(request: Request, caller: McpRequestCaller,
     },
   };
   registerRunners(mcp, [...access.mail, ...access.calendar, ...access.events, ...access.others, ...(deps.userAppTools ?? [])], ctx);
+  if (deps.admin) registerAdmin(mcp, deps.admin);
   const transport = adaptTransport(new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true }) as never, info, stateless) as unknown as WebStandardStreamableHTTPServerTransport;
   try {
     await mcp.connect(transport);

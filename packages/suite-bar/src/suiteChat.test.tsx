@@ -34,29 +34,34 @@ afterEach(() => {
 });
 
 describe('the suite assistant chat', () => {
-  it('starts with the admin agent where Admin prefers it, and the picker switches to any other agent (agents.md §1.4)', async () => {
-    usable = [ADA, { id: 'carl', accountId: 'c', displayName: 'Carl', avatarUrl: null, mode: 'shared', self: false, role: 'admin' }];
-    render(<SuiteAssistant organizationId="o1" page="admin" prefer="admin" />);
-    await waitFor(() => expect(screen.getByText('Carl')).toBeTruthy());
+  it('starts with the person\'s own assistant on Admin, says the turn is from the Admin page, and the picker switches agents (agents.md §1.4)', async () => {
+    usable = [ADA, { id: 'omni', accountId: 'o', displayName: 'Omni', avatarUrl: null, mode: 'shared', self: false }];
+    render(<SuiteAssistant organizationId="o1" page="admin" adminTools />);
+    await waitFor(() => expect(screen.getByText('Ada')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: /Open Assistant/ }));
     const picker = (await screen.findByTestId('suite-assistant-picker')) as HTMLSelectElement;
-    expect(picker.value).toBe('carl');
+    expect(picker.value).toBe('ada');
+    expect(screen.getByText(/has the admin tools, acts as you/)).toBeTruthy();
     fireEvent.change(await screen.findByTestId('suite-assistant-input'), { target: { value: 'who is here?' } });
     await act(async () => { fireEvent.click(screen.getByTestId('suite-assistant-send')); });
     await screen.findByText('two');
-    // Both requests of the turn (the message, then the browser tool's answer) go to Carl.
-    expect(turns.map((t) => t.agent)).toEqual(['carl', 'carl']);
-    expect(turns[0]).toMatchObject({ workspace: 'o1' });
+    // The person's own assistant goes by no id; both requests of the turn say they come from the Admin page.
+    expect(turns.map((t) => t.agent)).toEqual([undefined, undefined]);
+    expect(turns[0]).toMatchObject({ workspace: 'o1', context: { adminPage: true } });
     await waitFor(() => expect(picker.disabled).toBe(false));
-    fireEvent.change(picker, { target: { value: 'ada' } });
-    expect(picker.value).toBe('ada');
+    fireEvent.change(picker, { target: { value: 'omni' } });
+    expect(picker.value).toBe('omni');
   });
 
-  it('starts with the person\'s own assistant when they cannot use the admin agent', async () => {
-    render(<SuiteAssistant organizationId="o1" page="admin" prefer="admin" />);
+  it('sends no Admin-page mark where the page does not ask for the admin tools', async () => {
+    render(<SuiteAssistant organizationId="o1" page="admin" />);
     await waitFor(() => expect(screen.getByText('Ada')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: /Open Assistant/ }));
     expect(screen.queryByTestId('suite-assistant-picker')).toBeNull();
+    fireEvent.change(await screen.findByTestId('suite-assistant-input'), { target: { value: 'hi' } });
+    await act(async () => { fireEvent.click(screen.getByTestId('suite-assistant-send')); });
+    await screen.findByText('two');
+    expect((turns[0]!.context as Record<string, unknown>).adminPage).toBeUndefined();
   });
 
   it('reads the stream event by event, keeping a part event for the next chunk', () => {

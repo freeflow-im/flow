@@ -151,7 +151,7 @@ async function renderConsent(c: C, user: UserDTO, pendingId: string, error?: str
   const names = await organizationNames(c, user, [...info.organizations, ...info.agents.map((a) => a.organizationId)]);
   const organizations = info.organizations.map((id) => ({ id, name: names.get(id) ?? '' })).sort((a, b) => a.name.localeCompare(b.name));
   const agents = info.agents.map((a) => ({ id: a.id, displayName: a.displayName, mode: a.mode, organizationId: a.organizationId, organizationName: names.get(a.organizationId) ?? '' }));
-  return html(consentPage({ pendingId, csrf: info.csrf, clientName: info.clientName, scopes: info.scopes, email: user.email, device: info.device, organizations, preselect: info.preselect, agents, ...(error ? { error } : {}) }), status);
+  return html(consentPage({ pendingId, csrf: info.csrf, clientName: info.clientName, scopes: info.scopes, email: user.email, device: info.device, organizations, preselect: info.preselect, agents, adminOrganizations: info.adminOrganizations, ...(error ? { error } : {}) }), status);
 }
 
 mcpRoutes.get('/oauth/consent', async (c) => {
@@ -184,7 +184,7 @@ mcpRoutes.post('/oauth/decision', async (c) => {
     if (form.allow === 'yes' && as.startsWith('existing:')) choice = { as: 'existing', agentId: as.slice('existing:'.length) };
     else if (form.allow === 'yes' && as === 'shared') {
       // Everything the decision would refuse is checked first, so a stale page or an empty scope makes no orphan member.
-      await oauth(c, 'checkDecision', form.p, user.id, form.csrf, true, form.org, ticked);
+      await oauth(c, 'checkDecision', form.p, user.id, form.csrf, true, form.org, ticked, true);
       const name = (form.agent_name ?? '').trim();
       if (!name) throw new OAuthError('access_denied', 'Give the shared agent a name.', 403);
       const org = c.env.ORG.get(c.env.ORG.idFromName(form.org)) as unknown as { createSharedAgent(p: { sponsorId: string; name: string }): Promise<{ userId: string }> };
@@ -279,7 +279,7 @@ async function mcpEndpoint(c: C): Promise<Response> {
   const caller = { userId, email, orgId, accountId, via: agentMode === 'shared' ? null : agentId, invokedBy: agentMode === 'shared' ? sponsorAccountId : null, agentMode: agentId ? agentMode : null, scope, endpoint, origin: issuer };
   // The suite's server, loaded on the first /mcp request rather than when the Worker starts (its startup CPU is capped).
   const [{ handleSuiteMcp }, { mcpContexts }] = await Promise.all([import('../mcp/suite.ts'), import('../mcp/contexts.ts')]);
-  const res = await handleSuiteMcp(c.req.raw, caller, await mcpContexts(c.env as unknown as McpContextEnv, caller));
+  const res = await handleSuiteMcp(c.req.raw, caller, await mcpContexts(c.env as unknown as McpContextEnv, caller, (p) => c.executionCtx.waitUntil(p)));
   return withHeaders(res, CORS);
 }
 mcpRoutes.all('/mcp', mcpEndpoint);

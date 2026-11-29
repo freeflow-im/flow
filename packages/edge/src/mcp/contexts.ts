@@ -3,7 +3,8 @@
 // installed apps' tools, and the organization's Docs object. These used to be made inside the Docs object, which ran every
 // /mcp request; now the suite's server runs in the Worker and Docs is one app it calls.
 import type { AccountDTO } from '@flow/shared';
-import { USER_APPS_SCOPE } from '@flow/shared';
+import { ADMIN_TOOLS_SCOPE, USER_APPS_SCOPE } from '@flow/shared';
+import { adminToolContext, inProcessWorkerFetch, mayUseAdminTools, type AdminToolContext } from '../assistant/adminTools.ts';
 import type { CallerContext } from '../org/routes/compat';
 import type { Directory } from '../directory/object';
 import type { Docs } from '../docs/object';
@@ -73,7 +74,7 @@ export function docsPort(env: McpContextEnv, caller: McpRequestCaller): DocsPort
 }
 
 /** Everything the suite's server needs for one caller (suite.ts `handleSuiteMcp`). */
-export async function mcpContexts(env: McpContextEnv, caller: McpRequestCaller): Promise<SuiteDeps> {
+export async function mcpContexts(env: McpContextEnv, caller: McpRequestCaller, waitUntil: (p: Promise<unknown>) => void = () => {}): Promise<SuiteDeps> {
   const agent = { via: caller.via ?? null, invokedBy: caller.invokedBy ?? null };
   const who = accountCaller(env, caller.userId, caller.orgId, agent);
   // The subscriptions and wakes are the account's own, without the agent stamp, as they always were.
@@ -138,7 +139,20 @@ export async function mcpContexts(env: McpContextEnv, caller: McpRequestCaller):
 
   const apps: Record<string, AppToolContext> = appToolContexts(env, who, caller.origin);
   const userAppTools = await userAppToolsOf(env, caller, who);
-  return { docs: docsPort(env, caller), mail, calendar, events, wakes, alerts, eventSearch, member, chat: chatOf(env, caller), meet: meetOf(env, caller), apps, userAppTools };
+  const admin = await adminOf(caller, who, () => inProcessWorkerFetch(env, waitUntil));
+  return { docs: docsPort(env, caller), mail, calendar, events, wakes, alerts, eventSearch, member, chat: chatOf(env, caller), meet: meetOf(env, caller), apps, userAppTools, ...(admin ? { admin } : {}) };
+}
+
+/**
+ * The admin tools (agents.md §1.4) for a token granted `admin:tools`: only a personal agent (acting as its person, `via`
+ * it), and only while that person is an owner or admin of the organization, checked on every request. Each tool calls the
+ * Admin app's /v1 route in this Worker as the person, so the route checks their role again.
+ */
+export async function adminOf(caller: McpRequestCaller, who: () => Promise<CallerContext | null>, fetch: () => import('../assistant/adminTools.ts').AdminWorkerFetch): Promise<AdminToolContext | undefined> {
+  if (!caller.scope.split(' ').includes(ADMIN_TOOLS_SCOPE) || caller.agentMode !== 'personal' || !caller.via) return undefined;
+  const w = await who();
+  if (!w?.account || !mayUseAdminTools(w.account.role)) return undefined;
+  return adminToolContext({ organizationId: caller.orgId, origin: caller.origin, actAs: { userId: caller.userId, via: caller.via }, fetch: fetch() });
 }
 
 /**

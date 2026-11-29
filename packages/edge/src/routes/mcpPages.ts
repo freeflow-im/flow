@@ -57,12 +57,16 @@ export interface ConsentView {
   preselect: string | null;
   /** The agents the person sponsors, to reconnect one (agents.md §1), with the name of each one's organization. */
   agents: { id: string; displayName: string; mode: 'personal' | 'shared'; organizationId: string; organizationName: string }[];
+  /** The organizations the person owns or administers: a group `adminsOnly` is offered only when there is one. */
+  adminOrganizations?: string[];
   error?: string;
 }
 
 export function consentPage(v: ConsentView): string {
   const name = escapeHtml(v.clientName);
-  const groups = offeredGroups(v.scopes.join(' '));
+  // The admin tools (agents.md §1.4) only for someone who owns or administers one of their organizations.
+  const adminsOnly = new Set(SCOPE_GROUPS.filter((g) => g.adminsOnly).map((g) => g.id));
+  const groups = offeredGroups(v.scopes.join(' ')).filter((g) => !adminsOnly.has(g.id) || !!v.adminOrganizations?.length);
   const picks = groups
     .map((g) => {
       const t = groupText(g);

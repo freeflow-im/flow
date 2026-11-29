@@ -46,7 +46,7 @@ import { chatScope, HOME_CHAT, isChatScope, type AgentContext, type AgentDefinit
 import { ASSISTANT_CHAT_TOOLS } from './chatTools.ts';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { McpRequestCaller } from '../docs/mcp.ts';
-import { ADMIN_GUIDANCE, AdminToolError, type AdminToolContext } from './adminTools.ts';
+import { ADMIN_GUIDANCE, adminToolContext, inProcessWorkerFetch, mayUseAdminTools, type AdminToolContext, type AdminWorkerFetch } from './adminTools.ts';
 import { MEMORY_DDL, MemoryError, MemoryStore, type MemoryScope } from './memory.ts';
 import type { Org } from '../org/object';
 import type { DocsFetch, DocsPlace } from './docsTools.ts';
@@ -225,14 +225,13 @@ export class Assistant extends DurableObject<AssistantEnv> {
   /** The suite's prompt lines and the definition's instructions, written into the array the loop reads. */
   private refreshGuidance(): string[] {
     const d = this.definition();
-    const admin = this.isAdminAgent() ? ADMIN_GUIDANCE : [];
-    this.guidanceLines.splice(0, this.guidanceLines.length, ...lib.SUITE_GUIDANCE, ...admin, ...definitionGuidance(d, this.state('definition_default_name') ?? d.name), ...this.mailboxGuidance());
+    this.guidanceLines.splice(0, this.guidanceLines.length, ...lib.SUITE_GUIDANCE, ...ADMIN_GUIDANCE, ...definitionGuidance(d, this.state('definition_default_name') ?? d.name), ...this.mailboxGuidance());
     return this.guidanceLines;
   }
 
   /**
    * What the agent is told of its own mailbox (agents.md §1.1): its address, who may mail it, and that its mail tools reach
-   * it. Nothing for an agent with no address (an external personal agent, the admin agent).
+   * it. Nothing for an agent with no address (an external personal agent).
    */
   private mailboxGuidance(): string[] {
     const address = this.state('agent_address');
@@ -315,47 +314,31 @@ export class Assistant extends DurableObject<AssistantEnv> {
     return (await appToolsFor({ ORG }, caller, 'assistant')).map((d) => ({ name: d.name, description: d.description, input: d.input as unknown as Record<string, unknown> }));
   }
 
-  /** This runtime is the organization's admin agent's (agents.md §1.4): its panel turns get the admin tools. */
-  private isAdminAgent(): boolean {
-    return this.state('agent_role') === 'admin';
-  }
-
-  /** Marks this runtime as the admin agent's (once, when the Org object makes it), and its prompt says so from then on. */
-  private learnRole(role: 'admin' | undefined): void {
-    if (role !== 'admin' || this.isAdminAgent()) return;
-    this.setState('agent_role', 'admin');
-    this.refreshGuidance();
+  /**
+   * Whether a panel turn gets the admin tools (agents.md §1.4, decision_log 2026-11-29): asked from the Admin page, by the
+   * person themselves through their own agent (a personal turn, with a person's session), and that person is an owner or
+   * admin of the organization now. The browser only says where it is; the server decides.
+   */
+  private adminTurn(who: Who | null, fromAdminPage: boolean): boolean {
+    const c = who?.caller;
+    return fromAdminPage && !!who && !!c && c.authKind === 'session' && !!c.user && !c.user.isAgent && !c.invokedBy && personalTurn(who) && mayUseAdminTools(c.account?.role);
   }
 
   /**
-   * The admin agent's way into the /v1 routes (adminTools.ts), as the owner or admin who asked for the turn: their token,
-   * so each route checks their role, and the agent as `via`, so the Event log reads "Scott, via Carl". Undefined for any
-   * other runtime, and for a turn no person asked for (a wake job carries no token).
+   * The admin tools' way into the /v1 routes (adminTools.ts), for a turn adminTurn would allow (the tools are offered only
+   * where the turn's context says so): as the owner or admin asking, so each route checks their role, and marked via their
+   * assistant, so the Event log reads "Scott, via Scott's assistant". Undefined for any other turn (a wake job, a shared
+   * agent's, a member's).
    */
   private adminContext(who: Who | null): AdminToolContext | undefined {
     const caller = who?.caller;
-    if (!this.isAdminAgent() || !caller?.user || !caller.token || !caller.invokedBy) return undefined;
-    const token = caller.token, via = caller.user.id, organizationId = caller.account.organizationId;
-    const origin = this.origin;
-    return {
-      organizationId,
-      call: async (method, path, body) => {
-        const req = new Request(`${origin}${path}`, {
-          method,
-          headers: { authorization: `Bearer ${token}`, accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
-          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        });
-        const res = await this.workerFetch(req, via);
-        const text = await res.text();
-        let json: unknown = null;
-        try { json = text ? JSON.parse(text) : null; } catch { json = text; }
-        if (!res.ok) {
-          const err = (json as { error?: { message?: string } | string } | null)?.error;
-          throw new AdminToolError(typeof err === 'string' ? err : err?.message ?? `The request failed (${res.status}).`);
-        }
-        return json ?? { ok: true };
-      },
-    };
+    if (!caller?.user || !this.adminTurn(who, true)) return undefined;
+    return adminToolContext({
+      organizationId: caller.account.organizationId,
+      origin: this.origin,
+      actAs: { userId: caller.user.id, via: caller.via ?? caller.user.id },
+      fetch: (req, actAs) => this.workerFetch(req, actAs),
+    });
   }
 
   /** The agent's name as the directory knows it, which members see (agents.md §6): kept, and put in the prompt when it changes. */
@@ -398,14 +381,9 @@ export class Assistant extends DurableObject<AssistantEnv> {
     this.sql.exec('INSERT INTO assistant_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', key, value);
   }
 
-  /**
-   * A request to this Worker's own routes, in this isolate, with `via` on the env (routes/auth.ts resolveCaller reads it):
-   * the admin agent's tools. The module is the Worker's entry, imported when first needed. Tests give a stand-in.
-   */
-  protected async workerFetch(req: Request, via: string): Promise<Response> {
-    const { default: worker } = await import('../index');
-    const ctx = { waitUntil: (p: Promise<unknown>) => this.ctx.waitUntil(p), passThroughOnException: () => undefined, props: {} } as unknown as ExecutionContext;
-    return worker.fetch(req, { ...(this.env as object), ADMIN_AGENT_VIA: via } as never, ctx);
+  /** A request to this Worker's own routes, in this isolate, as the admin tools make it (adminTools.ts). Tests give a stand-in. */
+  protected workerFetch(...args: Parameters<AdminWorkerFetch>): Promise<Response> {
+    return inProcessWorkerFetch(this.env as object, (p) => this.ctx.waitUntil(p))(...args);
   }
 
   /** The model loop's own model call (null: Claude on the Worker's key). Tests give a scripted one. */
@@ -633,13 +611,12 @@ export class Assistant extends DurableObject<AssistantEnv> {
    * A request for the account this object belongs to (routes/assistant.ts), with its caller context and the same person
    * as the Docs object knows them; a caller of another account is refused.
    */
-  async handle(request: Request, caller: CallerContext, docs: DocsCaller, agentName?: string, opts: { conversationUser?: string; agentRole?: 'admin'; agentAccountId?: string; agentMode?: 'personal' | 'shared' } = {}): Promise<Response> {
+  async handle(request: Request, caller: CallerContext, docs: DocsCaller, agentName?: string, opts: { conversationUser?: string; agentAccountId?: string; agentMode?: 'personal' | 'shared' } = {}): Promise<Response> {
     const wrong = ownerMismatch(this, caller, 'the Assistant');
     if (wrong) { console.error(`[assistant] ${wrong}`); return ownerRefusal(wrong); }
     if (caller.organizationId) await this.useOrgModel(caller.organizationId);
     // The agent's name as the directory knows it (agents.md §6), the definition's default until the person sets one.
     this.learnName(agentName);
-    this.learnRole(opts.agentRole);
     await this.learnAgentAccount(opts.agentAccountId, opts.agentMode ?? 'personal');
     const who: Who = { caller: caller as AccountCaller, docs, ...(opts.conversationUser ? { conversationUser: opts.conversationUser } : {}), ...(opts.agentAccountId ? { agentAccountId: opts.agentAccountId } : {}) };
     this.who = who;
@@ -650,11 +627,10 @@ export class Assistant extends DurableObject<AssistantEnv> {
    * A hosted shared agent's runtime, claimed for the agent's account when the Admin app makes the agent (agents.md §6): the
    * owner keys the first request would set, and the definition's name. Idempotent.
    */
-  async adopt(account: AccountDTO, name: string, role?: 'admin'): Promise<AgentDefinition> {
+  async adopt(account: AccountDTO, name: string): Promise<AgentDefinition> {
     const wrong = ownerMismatch(this, { user: null, account, organizationId: account.organizationId }, 'the agent runtime');
     if (wrong) throw new Error(wrong);
     this.learnName(name);
-    this.learnRole(role);
     return this.definition();
   }
 
@@ -824,7 +800,7 @@ export class Assistant extends DurableObject<AssistantEnv> {
   private async ensureMeetingWakeNow(p: { organizationId: string; runtime: HostedRuntimeDTO }): Promise<'made' | 'there' | 'deleted' | 'off'> {
     const ns = this.env.EVENTS;
     const agent = p.runtime.agentAccountId;
-    if (!ns || !p.organizationId || !agent || p.runtime.role === 'admin') return 'off';
+    if (!ns || !p.organizationId || !agent) return 'off';
     const events = ns.get(ns.idFromName(p.organizationId));
     const key = `meeting_wake:${agent}`;
     const id = this.state(key);
@@ -1516,13 +1492,15 @@ export class Assistant extends DurableObject<AssistantEnv> {
   /** Runs or resumes a turn, streaming AgentEvents as server-sent events (as the Docs server's /api/agent/turn did). */
   private async turn(c: C): Promise<Response> {
     const body = ((await c.req.json().catch(() => ({}))) ?? {}) as AgentTurnRequest;
-    // The admin tools are the admin agent's, in a turn an owner or admin asked for (agents.md §1.4): the server says so,
-    // never the browser.
+    // The admin tools (agents.md §1.4): the browser says the turn is asked from the Admin page; the server decides.
     if (body.context && typeof body.context === 'object') {
-      delete (body.context as { admin?: boolean }).admin;
+      const ctx = body.context as { admin?: boolean; adminPage?: boolean; headless?: boolean };
+      const admin = this.adminTurn(c.env.who, ctx.adminPage === true);
+      delete ctx.admin;
+      delete ctx.adminPage;
       // A panel turn has its page: only the runtime's own turns are headless (runHeadless).
-      delete (body.context as { headless?: boolean }).headless;
-      if (this.isAdminAgent() && c.env.who.caller.invokedBy) (body.context as { admin?: boolean }).admin = true;
+      delete ctx.headless;
+      if (admin) ctx.admin = true;
       // The installed apps' tools are the server's to say (user-apps.md §3.3), never the browser's.
       (body.context as { appTools?: AppToolOffer[] }).appTools = await this.appToolOffers(c.env.who);
     }

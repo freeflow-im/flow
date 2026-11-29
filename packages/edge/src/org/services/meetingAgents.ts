@@ -43,8 +43,6 @@ export interface MeetingAgentHooks {
   publish(event: PublishInput): Promise<void>;
   /** The agent's built-in "Meeting notes" automation is there, unless its sponsor deleted it (assistant/meetingWake.ts). */
   ensureMeetingWake(p: { organizationId: string; agentAccountId: string }): Promise<void>;
-  /** The organization's admin agent, which is never sent. */
-  adminAgentId(): Promise<string | null>;
 }
 
 let hooks: MeetingAgentHooks | null = null;
@@ -88,7 +86,7 @@ async function sendable(m: MeetingRow, userId: string, agentId: string): Promise
   if (!a?.isAgent || a.runtime !== 'hosted') return null;
   const found = { name: a.name, accountId: a.accountId, avatarUrl: a.avatarUrl ?? null };
   if (a.kind === 'personal_agent') return a.sponsor === userId ? found : null;
-  if (a.kind === 'native' && agentId !== (await hooks?.adminAgentId())) return found;
+  if (a.kind === 'native') return found;
   return null;
 }
 

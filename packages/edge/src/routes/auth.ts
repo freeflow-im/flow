@@ -21,11 +21,11 @@ export interface AuthEnv {
   GOOGLE_CLIENT_ID?: string;
   APPLE_AUDIENCE?: string;
   /**
-   * Set only by the Assistant object, on the env of a request it makes to this Worker for the admin agent (agents.md §1.4,
-   * assistant/adminTools.ts): the agent's principal id, which the caller context carries as `via`. Never a binding or a
-   * header, so nothing outside can set it.
+   * Set only in-process, on the env of a request the admin tools make to this Worker (agents.md §1.4,
+   * assistant/adminTools.ts): the owner or admin they act as, and the agent they act through, which the caller context
+   * carries as `via`. Never a binding or a header, so nothing outside can set it; the request's own token is ignored.
    */
-  ADMIN_AGENT_VIA?: string;
+  ADMIN_ACT_AS?: { userId: string; via: string };
 }
 type Vars = { user: UserDTO; token: string; authKind: 'session' | 'agent' };
 type C = Context<{ Bindings: AuthEnv; Variables: Vars }>;
@@ -66,9 +66,17 @@ export function tokenOf(c: Context): string | null {
  * that is allowed); no account there is a null account; a suspended or removed account is refused here (`account_inactive`).
  */
 export async function resolveCaller<E extends AuthEnv>(c: Context<{ Bindings: E }>, organizationId?: string | null): Promise<CallerContext> {
-  const token = tokenOf(c);
   const ip = c.req.header('cf-connecting-ip') ?? '';
   const org = organizationId ?? null;
+  // The admin tools at work (agents.md §1.4): the person acts, via their agent; each route checks that person's role.
+  const actAs = c.env.ADMIN_ACT_AS;
+  if (actAs) {
+    const { user, account } = await directory(c, 'personIn', actAs.userId, org);
+    const refused = accountGate(account);
+    if (refused) throw refused;
+    return { user, token: null, authKind: 'session', ip, organizationId: org, account, via: actAs.via };
+  }
+  const token = tokenOf(c);
   if (!token) return { user: null, token: null, authKind: null, ip, organizationId: org, account: null };
   // Who asked a shared agent for this turn (agents.md §3): an agent's claim, which the directory checks names another
   // member of the organization before any object carries it (the Org object checks membership again against its roster).
@@ -78,13 +86,10 @@ export async function resolveCaller<E extends AuthEnv>(c: Context<{ Bindings: E 
   if (refused) throw refused;
   // A wake job's turn (platform.md §5.2): the Org object stamps the request's events with it, once it has checked it.
   const job = c.req.header('x-flow-job')?.trim();
-  // The admin agent at work for the admin whose token this is (agents.md §1.4): the admin acts, via the agent.
-  const via = c.env.ADMIN_AGENT_VIA && user && !user.isAgent ? c.env.ADMIN_AGENT_VIA : null;
   return {
     user, token, authKind: kind, ip, organizationId: org, account,
     ...(job && UUID.test(job) ? { jobId: job } : {}),
     ...(invokedBy ? { invokedBy } : {}),
-    ...(via ? { via } : {}),
   };
 }
 

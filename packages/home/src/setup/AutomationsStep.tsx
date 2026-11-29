@@ -132,7 +132,7 @@ function CreateAutomation({ org, agents, modelReady, seed, onMade }: { org: Work
   const [then, setThen] = useState('');
   const [asked, setAsked] = useState<number | null>(null);
   const wasRunning = useRef(false);
-  const choices = agents.filter((a) => a.role !== 'admin');
+  const choices = agents;
   const chosen = agentId === NO_AGENT ? null : (choices.find((a) => a.id === agentId) ?? assistant);
 
   useEffect(() => {

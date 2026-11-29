@@ -19,7 +19,6 @@ const BEN = '00000000-0000-7000-8000-00000000000b';
 const ADA = '00000000-0000-7000-8000-0000000000ad'; // Ann's assistant
 const BOB = '00000000-0000-7000-8000-0000000000b0'; // Ben's assistant
 const OMNI = '00000000-0000-7000-8000-0000000000ee'; // the organization's shared agent
-const CARL = '00000000-0000-7000-8000-0000000000ca'; // the admin agent
 const BASE = 'https://api.cloudflare.com/client/v4/accounts/acct/realtime/kit/app';
 const TRANSCRIPT_URL = 'https://rtk-download.test/transcript.json';
 
@@ -69,7 +68,6 @@ function fakes() {
     recall: async (id) => void recalled.push(id),
     publish: async (e) => void published.push(e),
     ensureMeetingWake: async (p) => void wakesFor.push(p.agentAccountId),
-    adminAgentId: async () => CARL,
   };
   setMeetingAgentHooks(hooks);
   setMeetingDocs(() => ({
@@ -90,7 +88,7 @@ beforeEach(async () => {
   transcript = [{ startTime: 1000, sentence: 'Let us plan Q4.', peerData: { displayName: 'Ann Lee' } }];
   ({ db, sqlite } = orgStorage());
   await withDb(db, async () => {
-    for (const [id, name, isAgent] of [[ANN, 'Ann Lee', false], [BEN, 'Ben Kim', false], [ADA, 'Ada', true], [BOB, 'Bob', true], [OMNI, 'Omni', true], [CARL, 'Carl', true]] as const) {
+    for (const [id, name, isAgent] of [[ANN, 'Ann Lee', false], [BEN, 'Ben Kim', false], [ADA, 'Ada', true], [BOB, 'Bob', true], [OMNI, 'Omni', true]] as const) {
       db.insert(schema.users).values({ id, email: `${id}@x.test`, passwordHash: '!', displayName: name, isAgent }).run();
     }
     workspaceId = (await createWorkspace(ANN, 'Locked In', 'locked-in')).id;
@@ -98,7 +96,6 @@ beforeEach(async () => {
     db.insert(schema.workspaceMembers).values({ workspaceId, userId: ADA, role: 'member', kind: 'personal_agent', runtime: 'hosted', sponsorUserId: ANN, accountId: 'acct-ada' }).run();
     db.insert(schema.workspaceMembers).values({ workspaceId, userId: BOB, role: 'member', kind: 'personal_agent', runtime: 'hosted', sponsorUserId: BEN, accountId: 'acct-bob' }).run();
     db.insert(schema.workspaceMembers).values({ workspaceId, userId: OMNI, role: 'member', kind: 'native', runtime: 'hosted', accountId: 'acct-omni' }).run();
-    db.insert(schema.workspaceMembers).values({ workspaceId, userId: CARL, role: 'member', kind: 'native', runtime: 'hosted', accountId: 'acct-carl' }).run();
   });
 });
 afterEach(() => {
@@ -153,10 +150,9 @@ describe('sending an agent', () => {
     expect(defaultAgentPicture(ADA)).toMatch(/^\/agent-avatars\/[a-z]+\.svg$/);
   });
 
-  it('sends your own agents and shared ones; not someone else\'s, nor the admin agent, nor one already there', async () => {
+  it('sends your own agents and shared ones; not someone else\'s, nor one already there', async () => {
     const m = await room();
     await expect(withDb(db, () => sendAgent(m.code, ANN, BOB))).rejects.toMatchObject({ statusCode: 404 });
-    await expect(withDb(db, () => sendAgent(m.code, ANN, CARL))).rejects.toMatchObject({ statusCode: 404 });
     await expect(withDb(db, () => sendAgent(m.code, ANN, BEN))).rejects.toMatchObject({ statusCode: 404 });
     await withDb(db, () => sendAgent(m.code, BEN, OMNI));
     await expect(withDb(db, () => sendAgent(m.code, ANN, OMNI))).rejects.toMatchObject({ statusCode: 409 });
@@ -169,7 +165,7 @@ describe('sending an agent', () => {
     fakeRtk({ ...ROOM, 'GET /meetings/rtk-m1/active-session': null });
     await expect(withDb(db, () => sendAgent(m.code, ANN, ADA))).rejects.toMatchObject({ statusCode: 409 });
     fakeRtk(ROOM);
-    setMeetingAgentHooks({ join: async () => { throw new Error('ws refused'); }, recall: async () => {}, publish: async () => {}, ensureMeetingWake: async () => {}, adminAgentId: async () => null });
+    setMeetingAgentHooks({ join: async () => { throw new Error('ws refused'); }, recall: async () => {}, publish: async () => {}, ensureMeetingWake: async () => {} });
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await expect(withDb(db, () => sendAgent(m.code, ANN, ADA))).rejects.toMatchObject({ statusCode: 502 });
     expect(await withDb(db, () => listAgents(m.code, ANN))).toEqual([]);

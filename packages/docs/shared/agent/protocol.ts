@@ -83,10 +83,12 @@ export type AgentContext = (
 export interface BrowserReach {
   browser?: boolean;
   /**
-   * The hosted suite only: the turn is the organization's admin agent's, asked by an owner or admin (agents.md §1.4), so
-   * it is offered the admin tools. Set by the server for that agent alone; a value a browser sends is dropped.
+   * The hosted suite only: the turn is the person's own assistant, asked from the Admin page by an owner or admin
+   * (agents.md §1.4), so it is offered the admin tools. Set by the server alone; a value a browser sends is dropped.
    */
   admin?: boolean;
+  /** The hosted suite only: the panel is on the Admin page. The server reads it to decide `admin`, then drops it. */
+  adminPage?: boolean;
   /**
    * The hosted suite only: no page is open. The turn was started by an automation, an email or a message in Chat, and the
    * Worker runs every tool itself: the server tools, Chat's, and the Docs editing tools headless, by the file's id

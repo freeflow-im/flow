@@ -94,14 +94,14 @@ const SWEEP_KEY = 'mail_sweep_at';
 const AGENTS_RETIRED_KEY = 'agents_retired_v1';
 /** Set once this member list holds kinds and the organization's personal agents (agents.md phase E). */
 const MEMBERS_KEY = 'members_v2';
-/** The admin agent's principal id, once this organization has one (agents.md §1.4). */
+/** The retired admin agent's principal id (Carl, agents.md §1.4 until 2026-11-29), kept until it is removed. */
 const ADMIN_AGENT_KEY = 'admin_agent_v1';
+/** Set once this organization's admin agent, if it had one, is removed (decision_log 2026-11-29). */
+const ADMIN_AGENT_RETIRED_KEY = 'admin_agent_retired_v1';
 /** The workspace's team agent, Omni (docs/specs/onboarding.md §2): the principal id of the shared agent that joins every public channel. */
 const TEAM_AGENT_KEY = 'team_agent_v1';
 /** A person's place in setup (docs/specs/onboarding.md §5), per user: `setup:<userId>`. */
 const SETUP_PREFIX = 'setup:';
-/** The admin agent's name when it is made; the admins may rename it in Admin → Agents. */
-export const ADMIN_AGENT_NAME = 'Carl';
 
 /** What each id-only path needs (`routes/org.ts`), and who belongs here (`memberships`), reported to the directory by trigger. */
 const OUTBOX = [
@@ -179,7 +179,6 @@ export class Org extends DurableObject<OrgEnv> {
         await this.env.EVENTS.get(this.env.EVENTS.idFromName(event.organizationId)).publish(event);
       },
       ensureMeetingWake: (p) => this.ensureMeetingWake(p),
-      adminAgentId: async () => (await this.ctx.storage.get<string>(ADMIN_AGENT_KEY)) ?? null,
     } : null);
     this.db = openDb(ctx.storage);
     const sql = ctx.storage.sql;
@@ -207,69 +206,33 @@ export class Org extends DurableObject<OrgEnv> {
     void ctx.blockConcurrencyWhile(async () => {
       if (!(await ctx.storage.get<boolean>(MEMBERS_KEY))) await this.adoptAccounts().catch((err) => console.error(`member adoption: ${(err as Error).message}`));
       await this.syncAssistants().catch((err) => console.error(`assistants: ${(err as Error).message}`));
-      await this.ensureAdminAgent().catch((err) => console.error(`admin agent: ${(err as Error).message}`));
+      await this.retireAdminAgent().catch((err) => console.error(`admin agent: ${(err as Error).message}`));
     });
   }
 
-  /** A making of the admin agent under way, so two requests at once make one. */
-  private adminAgentMaking: Promise<void> | null = null;
-
   /**
-   * The organization's admin agent (agents.md §1.4, decision_log 2026-11-16): a hosted shared agent named Carl, sponsored
-   * by the owner, in no channel and never announced, which only owners and admins can use, from the panel. Made once, when
-   * the organization has its owner; an organization made before it gets one at its object's next start. A failure leaves
-   * it for the next request.
+   * The admin agent Carl is gone (decision_log 2026-11-29): an owner's or admin's own assistant has the admin tools on the
+   * Admin page instead. An organization that had one has it removed once, at its object's next start: it was in no
+   * channel and had no mailbox, so only the admins' chats with it go.
    */
-  private ensureAdminAgent(): Promise<void> {
-    this.adminAgentMaking ??= this.makeAdminAgent().finally(() => { this.adminAgentMaking = null; });
-    return this.adminAgentMaking;
-  }
-
-  private async makeAdminAgent(): Promise<void> {
-    if (!this.env.ASSISTANT || (await this.ctx.storage.get<string>(ADMIN_AGENT_KEY))) return;
+  private async retireAdminAgent(): Promise<void> {
+    if (await this.ctx.storage.get<boolean>(ADMIN_AGENT_RETIRED_KEY)) return;
     const sql = this.ctx.storage.sql;
     const org = sql.exec('SELECT id FROM workspaces LIMIT 1').toArray()[0]?.id as string | undefined;
     if (!org) return;
-    const owner = sql.exec("SELECT m.user_id FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? AND m.role = 'owner' AND NOT u.is_agent LIMIT 1", org).toArray()[0]?.user_id as string | undefined;
-    if (!owner) return;
-    const found = await this.directory().call('adminAgentOf' as never, [org] as never) as DirectoryAnswer<string | null>;
-    if (!found.ok) throw new Error(found.message);
-    let agentId = found.value;
+    let agentId = (await this.ctx.storage.get<string>(ADMIN_AGENT_KEY)) ?? null;
     if (!agentId) {
-      const made = await this.scoped(async () => (await import('./services/agents')).createSharedAgent(owner, ADMIN_AGENT_NAME, { quiet: true }));
-      await this.flushOutbox(org);
-      agentId = made.userId;
+      const found = await this.directory().call('adminAgentOf' as never, [org] as never) as DirectoryAnswer<string | null>;
+      if (!found.ok) throw new Error(found.message);
+      agentId = found.value;
     }
-    const marked = await this.directory().call('markAdminAgent' as never, [agentId, org] as never) as DirectoryAnswer<void>;
-    if (!marked.ok) throw new Error(marked.message);
-    await this.markHostedAgent(agentId);
-    const account = await this.accountFor(org, agentId);
-    // No address (the directory let it go when it marked the agent): the member row follows.
-    if (account && !account.address) sql.exec('UPDATE workspace_members SET address = NULL WHERE user_id = ?', agentId);
-    if (!account) throw new Error('the admin agent has no account');
-    await this.env.ASSISTANT.get(this.env.ASSISTANT.idFromName(account.id)).adopt(account, account.displayName ?? ADMIN_AGENT_NAME, 'admin');
-    await this.ctx.storage.put(ADMIN_AGENT_KEY, agentId);
-    console.log(`[agents] admin agent ${agentId} made for ${org}`);
-  }
-
-  /**
-   * The member list as the caller may see it (agents.md §1.4): the admin agent marked `agentRole: 'admin'` for an owner or
-   * admin, and left out for everyone else, who cannot use it.
-   */
-  private async markAdminAgent(res: Response, caller: CallerContext): Promise<Response> {
-    const carl = await this.ctx.storage.get<string>(ADMIN_AGENT_KEY);
-    if (!carl) return res;
-    const body = (await res.json()) as { members: WorkspaceMemberDTO[] };
-    const admin = caller.account?.role === 'owner' || caller.account?.role === 'admin';
-    body.members = admin
-      ? body.members.map((m) => (m.userId === carl ? { ...m, agentRole: 'admin' as const } : m))
-      : body.members.filter((m) => m.userId !== carl);
-    return Response.json(body, { status: res.status, headers: res.headers });
-  }
-
-  /** The admin agent's principal id here, once it is made (agents.md §1.4). */
-  async adminAgentId(): Promise<string | null> {
-    return (await this.ctx.storage.get<string>(ADMIN_AGENT_KEY)) ?? null;
+    if (agentId && sql.exec('SELECT 1 FROM workspace_members WHERE workspace_id = ? AND user_id = ?', org, agentId).toArray().length) {
+      await this.scoped(async () => (await import('./services/memberRemoval')).removeAgentFromWorkspace(org, agentId!));
+      await this.flushOutbox(org);
+      console.log(`[agents] admin agent ${agentId} retired in ${org}`);
+    }
+    await this.ctx.storage.delete(ADMIN_AGENT_KEY);
+    await this.ctx.storage.put(ADMIN_AGENT_RETIRED_KEY, true);
   }
 
   /**
@@ -495,8 +458,7 @@ export class Org extends DurableObject<OrgEnv> {
         'You are a shared agent: you work only with what is shared with you, and anyone in the organization may ask you, so keep what one person tells you in confidence out of your answers to others.',
       ].filter((l) => l !== '').join('\n');
       const answer = await this.directory().call('hostedRuntimeOf' as never, [a.account_id] as never) as DirectoryAnswer<HostedRuntimeDTO | null>;
-      // The admin agent works only in the panel, as the admin who asks (agents.md §1.4): Chat never starts its turns.
-      if (!answer.ok || !answer.value || answer.value.mode !== 'shared' || answer.value.role === 'admin') continue;
+      if (!answer.ok || !answer.value || answer.value.mode !== 'shared') continue;
       // The list learns it is hosted (Chat's "thinking…" and the answer's post check it).
       sql.exec("UPDATE workspace_members SET runtime = 'hosted' WHERE user_id = ? AND runtime IS NULL", agentId);
       await this.env.ASSISTANT!.get(this.env.ASSISTANT!.idFromName(answer.value.runtimeKey)).sharedChatTurn({
@@ -1829,8 +1791,7 @@ export class Org extends DurableObject<OrgEnv> {
   async membersForAppCaller(p: { organizationId: string; name: string; ticket: string; search?: string; dev?: string }): Promise<{ ok: true; members: AppMember[] } | { ok: false; error: string }> {
     const who = await this.appSuiteCaller({ organizationId: p.organizationId, name: p.name, ticket: p.ticket, use: 'members:read', ...(p.dev ? { dev: p.dev } : {}) });
     if (!who.ok) return who;
-    const adminAgentId = await this.adminAgentId();
-    const members = await withDb(this.db, () => appMembers({ organizationId: p.organizationId, callerUserId: who.docs.userId, adminAgentId, ...(p.search !== undefined ? { search: p.search } : {}) }));
+    const members = await withDb(this.db, () => appMembers({ organizationId: p.organizationId, callerUserId: who.docs.userId, ...(p.search !== undefined ? { search: p.search } : {}) }));
     return { ok: true, members };
   }
 
@@ -2337,20 +2298,13 @@ export class Org extends DurableObject<OrgEnv> {
     }
     // A message search: any message the index still lacks is indexed in the background (a pass that stopped is picked up).
     if (request.method === 'GET' && /^\/v1\/workspaces\/[^/]+\/search$/.test(url.pathname)) void this.indexMessages();
-    // The admin agent comes with the organization (agents.md §1.4): it is never removed, only renamed.
-    const removing = request.method === 'DELETE' ? /^\/v1\/workspaces\/[^/]+\/(?:agents|members)\/([^/]+)$/.exec(url.pathname)?.[1] : undefined;
-    if (removing && removing === (await this.ctx.storage.get<string>(ADMIN_AGENT_KEY))) {
-      return Response.json({ error: { code: 'admin_agent', message: 'The admin agent comes with the organization and cannot be removed.' } }, { status: 400 });
-    }
     const run = () => this.scoped(async () => {
       if (caller.user) this.ensureUser(caller.user);
       return app.handle(request, caller);
     }, stamp);
-    let res = await (newWorkspaceId ? presetWorkspaceId.run(newWorkspaceId, run) : run()).finally(() => this.logging);
-    if (request.method === 'GET' && res.ok && /^\/v1\/workspaces\/[^/]+\/members$/.test(url.pathname)) res = await this.markAdminAgent(res, caller);
+    const res = await (newWorkspaceId ? presetWorkspaceId.run(newWorkspaceId, run) : run()).finally(() => this.logging);
     await this.flushOutbox(newWorkspaceId);
     await this.syncAssistants().catch((err) => console.error(`assistants: ${(err as Error).message}`));
-    await this.ensureAdminAgent().catch((err) => console.error(`admin agent: ${(err as Error).message}`));
     await this.armAlarm();
     return res;
   }
