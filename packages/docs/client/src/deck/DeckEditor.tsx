@@ -542,15 +542,32 @@ export function DeckEditor({
 
   // A whiteboard's typed text is as big as its text as drawn: its stored box follows (after a style change, a font
   // that arrived late), as part of the step that changed it.
+  // Only a board someone can see measures. The suite bar keeps a hidden copy of the global scratchpad in every app's
+  // tab (suite-bar Scratchpad.tsx), and a hidden page draws nothing and loads no fonts, so it measured other sizes and
+  // saved them: each such save made the next edit in the visible copy look like a change from somewhere else (409).
+  const [, remeasure] = useState(0);
+  useEffect(() => {
+    if (!board) return;
+    const again = () => remeasure((n) => n + 1);
+    document.addEventListener('visibilitychange', again);
+    document.fonts?.addEventListener('loadingdone', again);
+    return () => {
+      document.removeEventListener('visibilitychange', again);
+      document.fonts?.removeEventListener('loadingdone', again);
+    };
+  }, [board]);
   useLayoutEffect(() => {
     if (!board) return;
+    const wrap = wrapRef.current;
+    if (!wrap || document.visibilityState === 'hidden' || !wrap.clientWidth || !wrap.clientHeight || document.fonts?.status === 'loading') return;
     const fix: Record<string, { w: number; h: number }> = {};
     for (const el of slide.elements) {
       if (!isTyped(el) || el.id === ctl.editing) continue;
-      const node = wrapRef.current?.querySelector<HTMLElement>(`[data-el="${CSS.escape(el.id)}"]`);
+      const node = wrap.querySelector<HTMLElement>(`[data-el="${CSS.escape(el.id)}"]`);
       if (!node) continue;
       const w = Math.ceil(node.offsetWidth);
       const h = Math.ceil(node.offsetHeight);
+      if (!w || !h) continue; // Not drawn.
       if (Math.abs(w - el.w) > 1 || Math.abs(h - el.h) > 1) fix[el.id] = { w, h };
     }
     if (Object.keys(fix).length) ctl.amendElements(Object.keys(fix), (el) => ({ ...el, ...fix[el.id] }));
