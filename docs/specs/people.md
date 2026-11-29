@@ -71,7 +71,8 @@ import. Each limit is a constant and the error names it.
 ## 4. Where it lives
 
 - A new Durable Object, **People**, one per organization (`idFromName(organizationId)`), binding `PEOPLE`, in
-  `packages/edge/src/people/`. It follows the Contacts object's shape: a Hono app behind `handle(request, caller)`,
+  `packages/edge/src/people/`. It is declared by its own manifest, `people` (organization scope, no page of its own), so
+  its tools, scopes, events and references come from the manifest like every other app's. It follows the Contacts object's shape: a Hono app behind `handle(request, caller)`,
   DDL as an append-only list, tool handlers beside it.
 - It is a separate object from the per-account Contacts object, because the data has a different owner (§2.1). The
   Contacts app's routes send `/v1/people/*` to it.
@@ -113,7 +114,7 @@ All under `/v1/people`, organization from the caller, JSON in and out.
 
 ## 7. MCP tools
 
-In the `contacts` app manifest, written into `packages/shared/src/toolDefinitions/` by the registry test.
+In the `people` app manifest, written into `packages/shared/src/toolDefinitions/` by the registry test.
 
 | Tool | Scope | Does |
 |---|---|---|
@@ -205,7 +206,8 @@ difference and goes in the CHANGELOG Parity section.
 ### 11.1 The switch
 
 At the top of the app: **My contacts | People**. "My contacts" is today's screen, unchanged. The address keeps the
-choice (`/contacts/?view=people`), so a link can open People.
+choice (`/contacts/?view=people`), so a link can open People. A person opens at `/contacts/?person=<id>` and a list at
+`/contacts/?people_list=<id>` (the manifest's addresses).
 
 ### 11.2 People
 

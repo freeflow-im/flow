@@ -28,6 +28,7 @@ import { toolRoutes } from './routes/tools';
 import { assistantRoutes } from './routes/assistant';
 import { referenceRoutes } from './routes/references';
 import { contactsRoutes } from './routes/contacts';
+import { peopleRoutes } from './routes/people';
 import { perfRoutes } from './routes/perf';
 import { APP_MANIFESTS } from '@flow/shared/manifests';
 
@@ -40,6 +41,7 @@ export { Calendar } from './calendar/object';
 export { Events } from './events/object';
 export { Assistant } from './assistant/object';
 export { Contacts } from './contacts/object';
+export { People } from './people/object';
 export { MeetingAgent } from './meet/agent';
 // Hosted user apps (src/apps/hosted.ts): the app's store, and the entrypoints its isolate is bound with (ctx.exports).
 export { AppStore, AppDb, AppFiles, AppSuite, AppEgress } from './apps/hosted';
@@ -77,6 +79,8 @@ export interface Env extends ProxyEnv, AuthEnv {
   ASSISTANT: DurableObjectNamespace<import('./assistant/object').Assistant>;
   /** FreeFlow Contacts: one object per account, its own contacts and their one grant (src/contacts/object.ts). */
   CONTACTS?: DurableObjectNamespace<import('./contacts/object').Contacts>;
+  /** FreeFlow People: one object per organization, its leads, prospects and customers (src/people/object.ts). */
+  PEOPLE?: DurableObjectNamespace<import('./people/object').People>;
   /** The `flow-jobs` Queue (producer): each wake job's check, sent by the Events object and consumed by `queue` below. */
   JOBS?: Queue<JobMessage>;
   /** The `flow-provisioning` Queue (producer): the Directory object sends accounts' mailbox work there (provisioning/). */
@@ -136,6 +140,7 @@ ported.route('/', perfRoutes as never);
 // The guest scheduler's public API (no session): /v1/book/*.
 ported.route('/', bookRoutes as never);
 ported.route('/', contactsRoutes as never);
+ported.route('/', peopleRoutes as never);
 ported.route('/', eventRoutes as never);
 ported.route('/', referenceRoutes as never);
 ported.route('/', toolRoutes as never);

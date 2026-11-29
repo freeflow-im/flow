@@ -326,6 +326,20 @@ export const APP_MANIFESTS: AppManifest[] = [
     events: ['contacts.changed'],
   },
   {
+    // People (docs/specs/people.md): the organization's leads, prospects and customers. One object per organization; no
+    // page of its own: its screen is the People view of Contacts (/contacts/?view=people), kept apart from the person's
+    // own contacts (§2).
+    name: 'people',
+    scope: 'organization',
+    object: { className: 'People', migrationTag: 'v11' },
+    routes: 'people',
+    kinds: [
+      { kind: 'person', resolve: 'app', address: '/contacts/?person={id}', icon: '🧑‍💼', label: 'Person' },
+      { kind: 'list', container: true, resolve: 'app', address: '/contacts/?people_list={id}', icon: '🗂️', label: 'People list' },
+    ],
+    events: ['people.changed', 'people.lists.changed'],
+  },
+  {
     // Installed apps (docs/specs/user-apps.md, phase 1): the page that shows one in a frame (/apps/<name>), and the consent
     // page's group for their tools at /mcp. The apps themselves are data, per organization (the Org object's user_apps),
     // and their tabs come from GET /v1/workspaces/:id/apps (routes/userApps.ts). No object of its own.
