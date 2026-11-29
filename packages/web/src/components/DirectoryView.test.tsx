@@ -74,7 +74,7 @@ describe('filterMembers', () => {
 });
 
 describe('DirectoryGrid render', () => {
-  const render = (rows: DirectoryRow[], query = '', loading = false, canEmailEveryone = false) =>
+  const render = (rows: DirectoryRow[], query = '', loading = false) =>
     renderToStaticMarkup(
       // The pane header carries the mobile hamburger, which reads the nav context.
       <MobileNavContext.Provider value={{ isMobile: false, drawerOpen: false, openDrawer: () => {}, closeDrawer: () => {} }}>
@@ -84,8 +84,6 @@ describe('DirectoryGrid render', () => {
           query={query}
           onQuery={() => {}}
           onSelect={() => {}}
-          canEmailEveryone={canEmailEveryone}
-          onEmailEveryone={() => {}}
         />
       </MobileNavContext.Provider>,
     );
@@ -161,13 +159,8 @@ describe('DirectoryGrid render', () => {
     expect(noMatch).not.toContain('Nobody is here yet.');
   });
 
-  // #481: the broadcast entry point is owner/admin only. The server enforces
-  // it again, but a member should never see a button they can't use.
-  it('shows Email everyone only when the viewer is an owner or admin', () => {
-    expect(render([row('Ada')], '', false, true)).toContain('directory-email-everyone');
-    expect(render([row('Ada')], '', false, true)).toContain('Email everyone');
-    expect(render([row('Ada')], '', false, false)).not.toContain('directory-email-everyone');
-    // absent prop behaves like a plain member, not like an admin
+  // Community email left Chat (docs/specs/people.md §10): nobody sees an Email everyone button.
+  it('has no Email everyone button', () => {
     expect(render([row('Ada')])).not.toContain('Email everyone');
   });
 });

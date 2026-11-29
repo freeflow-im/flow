@@ -40,9 +40,6 @@ import {
   ListScheduledMessagesQuery,
   UpdateScheduledMessageBody,
   SendMessageBody,
-  SendWorkspaceEmailBody,
-  PreviewWorkspaceEmailBody,
-  AdoptEmailImageBody,
   SetChannelEmojiBody,
   SetChannelIndicatorBody,
   SetMemberRoleBody,
@@ -90,7 +87,7 @@ import * as fl from '../services/files.js';
 import * as dv from '../services/devices.js';
 import * as nt from '../services/notifications.js';
 import * as us from '../services/users.js';
-import * as cem from '../services/communityEmail.js';
+import { getEmailImage } from '../services/emailImages.js';
 import { deleteMyAccount } from '../services/accountDeletion.js';
 import * as unfurl from '../services/unfurl/index.js';
 import { UNFURL_IMAGE_TYPES } from '../services/unfurl/images.js';
@@ -339,52 +336,13 @@ export function registerRoutes(app: FastifyInstance): void {
     return ws.clearWorkspaceAvatar(id, req.user.id);
   });
 
-  // ---- Community email (#481, owner/admin, web-only UI) ----
-  // Markdown in, sanitized HTML out — rendered by the same service function
-  // the preview route calls, so what the composer shows is what ships.
-  app.post('/v1/workspaces/:id/email', { preHandler: requireAuth }, async (req) => {
-    const { id } = req.params as { id: string };
-    const body = parse(SendWorkspaceEmailBody, req.body);
-    return cem.sendBroadcast(id, req.user.id, body.subject, body.markdown);
-  });
-
-  // "Send test to me" (#484): the same draft, to the author alone, on its own
-  // lighter rate limit — so checking the rendering never costs the broadcast.
-  app.post('/v1/workspaces/:id/email/test', { preHandler: requireAuth }, async (req) => {
-    const { id } = req.params as { id: string };
-    const body = parse(SendWorkspaceEmailBody, req.body);
-    return cem.sendTestBroadcast(id, req.user.id, body.subject, body.markdown);
-  });
-
-  app.post('/v1/workspaces/:id/email/preview', { preHandler: requireAuth }, async (req) => {
-    const { id } = req.params as { id: string };
-    const body = parse(PreviewWorkspaceEmailBody, req.body);
-    return cem.previewBroadcast(id, req.user.id, body.markdown);
-  });
-
-  // The To chip's number, from the server that decides who is a recipient —
-  // the client filtering the roster itself would be a second implementation of
-  // the rule, free to drift.
-  app.get('/v1/workspaces/:id/email/recipients', { preHandler: requireAuth }, async (req) => {
-    const { id } = req.params as { id: string };
-    return { recipientCount: await cem.countBroadcastRecipients(id, req.user.id) };
-  });
-
-  // Pasted images (#492): the bytes went up through the normal presign flow;
-  // this adopts one as a broadcast image and returns the public URL that goes
-  // into the markdown.
-  app.post('/v1/workspaces/:id/email/images', { preHandler: requireAuth }, async (req, reply) => {
-    const { id } = req.params as { id: string };
-    const body = parse(AdoptEmailImageBody, req.body);
-    return reply.status(201).send(await cem.adoptEmailImage(id, req.user.id, body.fileId));
-  });
-
-  // ...and the unauthenticated read. Deliberately no `requireAuth`: the thing
-  // fetching this is a mail client (or Gmail's image proxy) with no session,
-  // and the token in the path is the entire access check.
+  // ---- Images in community email already delivered (#492) ----
+  // Community email left Chat (docs/specs/people.md §10); this read stays so the images in mail people already have keep
+  // loading. Deliberately no `requireAuth`: the reader is a mail client (or Gmail's image proxy) with no session, and
+  // the token in the path is the entire access check.
   app.get('/v1/email-images/:token', async (req, reply) => {
     const { token } = req.params as { token: string };
-    const img = await cem.getEmailImage(token);
+    const img = await getEmailImage(token);
     if ('redirect' in img) return reply.redirect(img.redirect, 302);
     return reply
       .header('content-type', img.content.mimeType)

@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import type { AccountDTO } from '@flow/shared';
 import { ApiError } from '../errors';
-import { markdownToHtml } from '../imap/mailText';
+import { messageFor, withinWindow } from '../broadcast/send';
 import type { MailAttachment, OutgoingMail } from '../mail';
 import type { CallerContext } from '../org/routes/compat';
 
@@ -158,25 +158,17 @@ export async function loadAttachments(list: AttachmentInput[], reach: FileReach)
   return out;
 }
 
-/** The message to one member: the body as text and HTML, and a line saying who sent it through FreeFlow. */
+/** The message to one member: the body as text and HTML (the broadcast renderer), and a line saying who sent it through FreeFlow. */
 export function compose(input: Pick<EmailInput, 'subject' | 'body'>, to: Member, sender: { name: string; address: string | null }, attachments: MailAttachment[]): OutgoingMail {
   const who = sender.address ? `${sender.name} (${sender.address})` : sender.name;
   const footer = `Sent through FreeFlow by ${who}.${sender.address ? ' Reply to this email to answer them.' : ''}`;
   return {
-    to: to.address,
-    subject: input.subject,
-    text: `${input.body}\n\n--\n${footer}`,
-    html: `${markdownToHtml(input.body)}<hr><p style="color:#666;font-size:12px">${escapeHtml(footer)}</p>`,
-    fromName: `${sender.name} via FreeFlow`,
-    ...(sender.address ? { replyTo: sender.address } : {}),
+    ...messageFor({ subject: input.subject, markdown: input.body, footer, fromName: `${sender.name} via FreeFlow`, ...(sender.address ? { replyTo: sender.address } : {}) }, { address: to.address, name: to.name }),
     ...(attachments.length ? { attachments } : {}),
   };
 }
 
-const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-
 /** The sends in the last hour still counting, and whether `n` more fit: times in ms, oldest first. */
 export function withinHourly(sent: number[], n: number, now = Date.now()): { kept: number[]; ok: boolean } {
-  const kept = sent.filter((t) => now - t < 3_600_000);
-  return { kept, ok: kept.length + n <= HOURLY_RECIPIENTS };
+  return withinWindow(sent, n, HOURLY_RECIPIENTS, 3_600_000, now);
 }
