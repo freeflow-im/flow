@@ -238,12 +238,49 @@ describe('People object', () => {
     const all = await call(MEMBER, 'GET', '/v1/people/export');
     expect(all.headers.get('content-type')).toContain('text/csv');
     const lines = all.text.trim().split('\r\n');
-    expect(lines[0]).toBe('Email,Name,Company,Title,Phone,Notes,Stage,Lists,Added');
+    expect(lines[0]).toBe('Email,Name,Company,Title,Phone,Website,Timezone,Avatar URL,Notes,Stage,Lists,Added');
     expect(lines[1]).toMatch(/^b@x\.test,'=cmd,/);
-    expect(lines[2]).toMatch(/^a@x\.test,"Lee, Ann",,,,,,VIP,/);
+    expect(lines[2]).toMatch(/^a@x\.test,"Lee, Ann",,,,,,,,,VIP,/);
     const vip = await call(MEMBER, 'GET', `/v1/people/export?list=${list.id}`);
     expect(vip.text.trim().split('\r\n')).toHaveLength(2);
     expect(vip.headers.get('content-disposition')).toContain('VIP.csv');
+  });
+
+  it('keeps a website, a time zone and an avatar URL, checked and cleaned', async () => {
+    const { call } = world();
+    const a = await call<{ person: PersonDTO }>(MEMBER, 'POST', '/v1/people', { email: 'a@x.test', website: 'acme.test/about', timezone: 'america/new_york', avatarUrl: 'https://cdn.test/a.png' });
+    expect(a.j.person).toMatchObject({ website: 'https://acme.test/about', timezone: 'America/New_York', avatarUrl: 'https://cdn.test/a.png' });
+    expect((await call(MEMBER, 'POST', '/v1/people', { email: 'b@x.test', timezone: 'Mars/Olympus' })).s).toBe(400);
+    expect((await call(MEMBER, 'POST', '/v1/people', { email: 'b@x.test', avatarUrl: 'javascript:alert(1)' })).s).toBe(400);
+    const cleared = await call<{ person: PersonDTO }>(MEMBER, 'PATCH', `/v1/people/${a.j.person.id}`, { website: '' });
+    expect(cleared.j.person.website).toBeUndefined();
+    expect(cleared.j.person.timezone).toBe('America/New_York');
+  });
+
+  it('imports them from a user list, by their usual column names, and exports them', async () => {
+    const { call } = world();
+    const csv = 'userId,displayName,email,avatarUrl,timezone,website\nu1,Abdullah,ab@x.test,https://app.test/v1/avatars/1,UTC,ab.dev\nu2,Rayan,ra@x.test,https://app.test/v1/avatars/2,Nowhere/Land,\n';
+    const pre = await call<ImportReport>(MEMBER, 'POST', '/v1/people/import/preview', { csv });
+    expect(pre.j.columns.map((c) => c.target)).toEqual(['new', 'name', 'email', 'avatarUrl', 'timezone', 'website']);
+    expect(pre.j.bad).toEqual([{ row: 3, reason: 'Timezone: not a time zone (write it as America/New_York, Europe/London or UTC)' }]);
+    await call(MEMBER, 'POST', '/v1/people/import', { csv, mapping: ['skip', 'name', 'email', 'avatarUrl', 'timezone', 'website'] });
+    const [p] = (await call<{ people: PersonDTO[] }>(MEMBER, 'GET', '/v1/people')).j.people;
+    expect(p).toMatchObject({ name: 'Abdullah', avatarUrl: 'https://app.test/v1/avatars/1', timezone: 'UTC', website: 'https://ab.dev/' });
+    const out = (await call(MEMBER, 'GET', '/v1/people/export')).text.split('\r\n');
+    expect(out[0]).toBe('Email,Name,Company,Title,Phone,Website,Timezone,Avatar URL,Notes,Stage,Lists,Added');
+    expect(out[1]).toMatch(/^ab@x\.test,Abdullah,,,,https:\/\/ab\.dev\/,UTC,https:\/\/app\.test\/v1\/avatars\/1,/);
+  });
+
+  it('adds the new columns to a store made before them', async () => {
+    const st = storage();
+    st.sql.exec(`CREATE TABLE people (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL DEFAULT '', company TEXT, title TEXT,
+      phone TEXT, notes TEXT, stage_id TEXT, fields TEXT NOT NULL DEFAULT '{}', source TEXT NOT NULL, created_by TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`);
+    st.sql.exec("INSERT INTO people (id, email, source, created_at, updated_at) VALUES ('p_old', 'old@x.test', 'manual', 1, 1)");
+    const people = new People({ storage: st } as unknown as DurableObjectState, {} as never);
+    const res = await people.handle(new Request('https://flow.test/v1/people/p_old', { method: 'PATCH', body: JSON.stringify({ timezone: 'UTC' }) }), MEMBER);
+    expect(((await res.json()) as { person: PersonDTO }).person).toMatchObject({ email: 'old@x.test', timezone: 'UTC' });
+    // A second start finds them there.
+    new People({ storage: st } as unknown as DurableObjectState, {} as never);
   });
 
   it('refuses guests and callers from another organization, and describes people and lists to members', async () => {

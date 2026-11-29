@@ -33,6 +33,10 @@ export interface PersonDTO {
   company?: string;
   title?: string;
   phone?: string;
+  website?: string;
+  /** An IANA time zone name. */
+  timezone?: string;
+  avatarUrl?: string;
   notes?: string;
   stageId: string | null;
   fields: Record<string, FieldValue>;
@@ -80,6 +84,9 @@ export const PEOPLE_DDL: readonly string[] = [
   ...GRANTS_DDL,
 ];
 
+/** Columns added to `people` after it was first made: each is added once, where the table lacks it. */
+const PEOPLE_COLUMNS: readonly [string, string][] = [['website', 'TEXT'], ['timezone', 'TEXT'], ['avatar_url', 'TEXT']];
+
 const SORTS: Record<string, string> = {
   name: 'name COLLATE NOCASE', email: 'email', company: 'company COLLATE NOCASE', stage: 'stage_pos', updated: 'updated_at', created: 'created_at',
 };
@@ -101,13 +108,15 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
 
 interface PersonRow {
   id: string; email: string; name: string; company: string | null; title: string | null; phone: string | null; notes: string | null;
+  website: string | null; timezone: string | null; avatar_url: string | null;
   stage_id: string | null; fields: string; source: string; created_by: string | null; created_at: number; updated_at: number;
 }
 
 const toPerson = (r: PersonRow, lists: string[]): PersonDTO => ({
   id: r.id, email: r.email, name: r.name,
   ...(r.company ? { company: r.company } : {}), ...(r.title ? { title: r.title } : {}),
-  ...(r.phone ? { phone: r.phone } : {}), ...(r.notes ? { notes: r.notes } : {}),
+  ...(r.phone ? { phone: r.phone } : {}), ...(r.website ? { website: r.website } : {}), ...(r.timezone ? { timezone: r.timezone } : {}),
+  ...(r.avatar_url ? { avatarUrl: r.avatar_url } : {}), ...(r.notes ? { notes: r.notes } : {}),
   stageId: r.stage_id, fields: JSON.parse(r.fields) as Record<string, FieldValue>, lists, source: r.source,
   createdBy: r.created_by, createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
 });
@@ -136,6 +145,8 @@ export class People extends DurableObject<PeopleEnv> {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     for (const ddl of PEOPLE_DDL) this.sql.exec(ddl);
+    const have = new Set(this.sql.exec('PRAGMA table_info(people)').toArray().map((r) => String(r.name)));
+    for (const [column, type] of PEOPLE_COLUMNS) if (!have.has(column)) this.sql.exec(`ALTER TABLE people ADD COLUMN ${column} ${type}`);
     if (!this.sql.exec('SELECT 1 FROM stages LIMIT 1').toArray().length) {
       DEFAULT_STAGES.forEach((name, i) => this.sql.exec('INSERT INTO stages (id, name, position) VALUES (?, ?, ?)', newId('s'), name, i));
     }
@@ -308,8 +319,9 @@ export class People extends DurableObject<PeopleEnv> {
           const id = newId('p');
           const fields = Object.fromEntries(Object.entries(p.fields).filter(([, v]) => v !== null));
           this.sql.exec(
-            'INSERT INTO people (id, email, name, company, title, phone, notes, stage_id, fields, source, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            id, p.email, p.name ?? '', p.company || null, p.title || null, p.phone || null, p.notes || null, stage ?? null, JSON.stringify(fields), source, by, now, now,
+            'INSERT INTO people (id, email, name, company, title, phone, website, timezone, avatar_url, notes, stage_id, fields, source, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            id, p.email, p.name ?? '', p.company || null, p.title || null, p.phone || null, p.website || null, p.timezone || null, p.avatarUrl || null,
+            p.notes || null, stage ?? null, JSON.stringify(fields), source, by, now, now,
           );
           known.set(p.email, this.personRow(id)!);
           change.added.push(id);
@@ -319,8 +331,9 @@ export class People extends DurableObject<PeopleEnv> {
           for (const [k, v] of Object.entries(p.fields)) if (v !== null) fields[k] = v;
           const keep = (v: string | undefined, old: string | null) => (v ? v : old);
           this.sql.exec(
-            'UPDATE people SET name = ?, company = ?, title = ?, phone = ?, notes = ?, stage_id = ?, fields = ?, updated_at = ? WHERE id = ?',
-            p.name || had.name, keep(p.company, had.company), keep(p.title, had.title), keep(p.phone, had.phone), keep(p.notes, had.notes),
+            'UPDATE people SET name = ?, company = ?, title = ?, phone = ?, website = ?, timezone = ?, avatar_url = ?, notes = ?, stage_id = ?, fields = ?, updated_at = ? WHERE id = ?',
+            p.name || had.name, keep(p.company, had.company), keep(p.title, had.title), keep(p.phone, had.phone),
+            keep(p.website, had.website), keep(p.timezone, had.timezone), keep(p.avatarUrl, had.avatar_url), keep(p.notes, had.notes),
             stage !== undefined ? stage : had.stage_id, JSON.stringify(fields), now, had.id,
           );
           if (!change.updated.includes(had.id) && !change.added.includes(had.id)) change.updated.push(had.id);
@@ -381,8 +394,9 @@ export class People extends DurableObject<PeopleEnv> {
     // In a patch, an empty string clears the value (unlike an import, §8.4).
     const set = (v: string | undefined, old: string | null) => (v === undefined ? old : v || null);
     this.sql.exec(
-      'UPDATE people SET email = ?, name = ?, company = ?, title = ?, phone = ?, notes = ?, stage_id = ?, fields = ?, updated_at = ? WHERE id = ?',
-      b.email ?? had.email, b.name ?? had.name, set(b.company, had.company), set(b.title, had.title), set(b.phone, had.phone), set(b.notes, had.notes),
+      'UPDATE people SET email = ?, name = ?, company = ?, title = ?, phone = ?, website = ?, timezone = ?, avatar_url = ?, notes = ?, stage_id = ?, fields = ?, updated_at = ? WHERE id = ?',
+      b.email ?? had.email, b.name ?? had.name, set(b.company, had.company), set(b.title, had.title), set(b.phone, had.phone),
+      set(b.website, had.website), set(b.timezone, had.timezone), set(b.avatarUrl, had.avatar_url), set(b.notes, had.notes),
       b.stageId !== undefined ? b.stageId : had.stage_id, JSON.stringify(fields), Date.now(), id,
     );
     return this.person(id);
@@ -452,12 +466,12 @@ export class People extends DurableObject<PeopleEnv> {
       ? this.sql.exec('SELECT * FROM people WHERE id IN (SELECT person_id FROM list_members WHERE list_id = ?) ORDER BY name COLLATE NOCASE, id', listId)
       : this.sql.exec('SELECT * FROM people ORDER BY name COLLATE NOCASE, id')).toArray() as unknown as PersonRow[];
     const lists = this.listsOf(rows.map((r) => r.id));
-    const head = ['Email', 'Name', 'Company', 'Title', 'Phone', 'Notes', 'Stage', 'Lists', ...defs.map((d) => d.label), 'Added'];
+    const head = ['Email', 'Name', 'Company', 'Title', 'Phone', 'Website', 'Timezone', 'Avatar URL', 'Notes', 'Stage', 'Lists', ...defs.map((d) => d.label), 'Added'];
     const lines = [head.map(csvCell).join(',')];
     for (const r of rows) {
       const fields = JSON.parse(r.fields) as Record<string, FieldValue>;
       lines.push([
-        r.email, r.name, r.company ?? '', r.title ?? '', r.phone ?? '', r.notes ?? '', r.stage_id ? stageName.get(r.stage_id) ?? '' : '',
+        r.email, r.name, r.company ?? '', r.title ?? '', r.phone ?? '', r.website ?? '', r.timezone ?? '', r.avatar_url ?? '', r.notes ?? '', r.stage_id ? stageName.get(r.stage_id) ?? '' : '',
         (lists.get(r.id) ?? []).map((l) => listName.get(l) ?? '').filter(Boolean).join('; '),
         ...defs.map((d) => (fields[d.key] === undefined || fields[d.key] === null ? '' : String(fields[d.key]))), iso(r.created_at).slice(0, 10),
       ].map(csvCell).join(','));

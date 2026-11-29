@@ -21,8 +21,42 @@ export const DEFAULT_STAGES = ['Lead', 'Prospect', 'Customer'] as const;
 // ---- the built-in fields --------------------------------------------------------------------------------------------
 
 /** The fields every person has, as an import maps columns to them. `name` and `email` are fixed (§3.3). */
-export const BUILT_IN = ['email', 'name', 'company', 'title', 'phone', 'notes'] as const;
+export const BUILT_IN = ['email', 'name', 'company', 'title', 'phone', 'website', 'timezone', 'avatarUrl', 'notes'] as const;
 export type BuiltIn = (typeof BUILT_IN)[number];
+
+/** A web address as stored: http or https, a bare `example.com` given https; null when it is not one. */
+export function webAddress(s: string): string | null {
+  const t = s.trim();
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(t) ? `https://${t}` : t;
+  if (!/^https?:\/\/[^\s/]+\.[^\s]*$|^https?:\/\/localhost(:\d+)?(\/\S*)?$/i.test(withScheme) || withScheme.length > 2000) return null;
+  try { return new URL(withScheme).toString(); } catch { return null; }
+}
+
+/** A time zone as stored: its IANA name (`America/Los_Angeles`, `UTC`), as the runtime spells it; null when it is not one. */
+export function timeZone(s: string): string | null {
+  const t = s.trim();
+  if (!t || t.length > 64) return null;
+  try { return new Intl.DateTimeFormat('en-US', { timeZone: t }).resolvedOptions().timeZone; } catch { return null; }
+}
+
+/** A built-in value checked and cleaned: website and avatar URL are web addresses, timezone an IANA name; null: refused. */
+export function builtInValue(field: Exclude<BuiltIn, 'email'>, raw: string): string | null {
+  const v = raw.trim();
+  switch (field) {
+    case 'website':
+    case 'avatarUrl': return webAddress(v);
+    case 'timezone': return timeZone(v);
+    case 'notes': return v.slice(0, 10_000);
+    case 'phone': return v.slice(0, 60);
+    default: return v.slice(0, 200);
+  }
+}
+
+const BUILT_IN_PROBLEM: Partial<Record<BuiltIn, string>> = {
+  website: 'not a web address',
+  avatarUrl: 'not a web address (http or https)',
+  timezone: 'not a time zone (write it as America/New_York, Europe/London or UTC)',
+};
 
 const Email = z.string().trim().toLowerCase().email().max(320);
 const text = (max: number) => z.string().trim().max(max);
@@ -105,12 +139,25 @@ export function keyOf(label: string, taken: Iterable<string>): string {
 
 // ---- request bodies ------------------------------------------------------------------------------------------------
 
+/** A website, timezone or avatar URL: checked and cleaned (builtInValue); an empty string stays empty, to clear it. */
+function checked(field: 'website' | 'timezone' | 'avatarUrl') {
+  return z.string().max(2000).transform((s, ctx) => {
+    if (!s.trim()) return '';
+    const v = builtInValue(field, s);
+    if (v === null) { ctx.addIssue({ code: 'custom', message: BUILT_IN_PROBLEM[field]! }); return z.NEVER; }
+    return v;
+  });
+}
+
 export const PersonInput = z.object({
   email: Email,
   name: text(200).optional(),
   company: text(200).optional(),
   title: text(200).optional(),
   phone: text(60).optional(),
+  website: checked('website').optional(),
+  timezone: checked('timezone').optional(),
+  avatarUrl: checked('avatarUrl').optional(),
   notes: z.string().max(10_000).optional(),
   stageId: z.string().max(40).nullable().optional(),
   fields: z.record(z.string(), z.union([z.string().max(2000), z.number(), z.null()])).optional(),
@@ -206,16 +253,24 @@ export function csvCell(v: string): string {
  */
 export type ColumnTarget = BuiltIn | 'first_name' | 'last_name' | `field:${string}` | 'new' | 'skip';
 
-const norm = (h: string) => h.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/** A header as words: `avatarUrl`, `avatar_url` and `Avatar URL` all read `avatar url`. */
+const norm = (h: string) => h.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+export const BUILT_IN_LABEL: Record<Exclude<BuiltIn, 'email'>, string> = {
+  name: 'Name', company: 'Company', title: 'Title', phone: 'Phone', website: 'Website', timezone: 'Timezone', avatarUrl: 'Avatar URL', notes: 'Notes',
+};
 
 const GUESSES: [RegExp, ColumnTarget][] = [
   [/^(e ?mail|e ?mail address|email addresses?|mail)$/, 'email'],
   [/^(first|first name|given name|forename)$/, 'first_name'],
   [/^(last|last name|surname|family name)$/, 'last_name'],
-  [/^(name|full name|contact|contact name|person)$/, 'name'],
+  [/^(name|full name|display name|contact|contact name|person)$/, 'name'],
   [/^(company|company name|organi[sz]ation|organi[sz]ation name|org|account|account name|employer|business)$/, 'company'],
   [/^(title|job title|position|role|job)$/, 'title'],
   [/^(phone|phone number|mobile|mobile phone|cell|telephone|tel)$/, 'phone'],
+  [/^(website|web site|web|url|homepage|home page|site|web address)$/, 'website'],
+  [/^(time ?zone|tz|time zone name)$/, 'timezone'],
+  [/^(avatar|avatar url|photo|photo url|picture|picture url|profile picture|profile photo|image|image url)$/, 'avatarUrl'],
   [/^(notes?|comments?|description)$/, 'notes'],
 ];
 
@@ -291,7 +346,12 @@ export function planImport(table: string[][], mapping: ColumnTarget[], defs: Fie
         const fv = fieldValue(def, v);
         if (fv === undefined) problem ??= `${def.label}: ${describeType(def)}`;
         else fields[def.key] = fv;
-      } else values[t as Exclude<BuiltIn, 'email'>] = v.slice(0, t === 'notes' ? 10_000 : t === 'phone' ? 60 : 200);
+      } else {
+        const field = t as Exclude<BuiltIn, 'email'>;
+        const bv = builtInValue(field, v);
+        if (bv === null) problem ??= `${BUILT_IN_LABEL[field]}: ${BUILT_IN_PROBLEM[field]}`;
+        else values[field] = bv;
+      }
     });
     if (!values.name && (first || last)) values.name = `${first} ${last}`.trim().slice(0, 200);
     const checked = Email.safeParse(email.replace(/^mailto:/i, '').replace(/^.*<([^>]+)>\s*$/, '$1'));
@@ -326,7 +386,7 @@ export function checkMapping(raw: string[], columns: number, defs: FieldDef[]): 
   for (const t of raw) {
     if (fixed.has(t)) continue;
     if (t.startsWith('field:') && keys.has(t.slice(6))) continue;
-    return { ok: false, error: `mapping: ${t} is not a field (use email, name, company, title, phone, notes, first_name, last_name, field:<key>, new or skip)` };
+    return { ok: false, error: `mapping: ${t} is not a field (use email, name, company, title, phone, website, timezone, avatarUrl, notes, first_name, last_name, field:<key>, new or skip)` };
   }
   const once = raw.filter((t) => t !== 'new' && t !== 'skip');
   const twice = once.find((t, i) => once.indexOf(t) !== i);
