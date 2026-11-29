@@ -180,7 +180,12 @@ export function PeopleView({ org, isAdmin, q, onQuery, list, person, onOpen, nam
                 {rows.map((p) => (
                   <tr key={p.id} className={`cursor-pointer border-b border-hairline hover:bg-hover ${p.id === person ? 'bg-selected-blue' : ''}`} onClick={() => onOpen({ list, person: p.id })} data-testid="people-row">
                     <td className="px-3 py-1.5" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${p.name || p.email}`} checked={picked.has(p.id)} onChange={() => toggle(p.id)} /></td>
-                    <td className="max-w-48 truncate px-2 py-1.5">{p.name || <span className="text-faint">—</span>}</td>
+                    <td className="max-w-48 truncate px-2 py-1.5">
+                      <span className="flex items-center gap-2">
+                        <Avatar person={p} size="size-6" />
+                        <span className="truncate">{p.name || <span className="text-faint">—</span>}</span>
+                      </span>
+                    </td>
                     <td className="max-w-56 truncate px-2 py-1.5 text-muted">{p.email}</td>
                     <td className="max-w-40 truncate px-2 py-1.5">{p.company ?? ''}</td>
                     <td className="px-2 py-1.5"><StageBadge stages={stageList} id={p.stageId} /></td>
@@ -288,17 +293,26 @@ function Empty({ inList, onImport, onAdd }: { inList: boolean; onImport(): void;
 }
 
 /** One editable value: shown as text, saved when it loses focus with a changed value. */
-function Editable({ label, value, onSave, multiline = false, type = 'text' }: { label: string; value: string; onSave(v: string): void; multiline?: boolean; type?: string }) {
+function Editable({ label, value, onSave, multiline = false, type = 'text', link, hint, list }: {
+  label: string; value: string; onSave(v: string): void; multiline?: boolean; type?: string;
+  /** An address to open beside the label. */ link?: string;
+  /** A line under the value. */ hint?: string;
+  /** A datalist of suggestions. */ list?: string;
+}) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
   const save = () => { if (v.trim() !== value) onSave(v.trim()); };
   const cls = 'mt-0.5 w-full rounded-md border border-transparent px-1.5 py-1 hover:border-border focus:border-primary focus:outline-none';
   return (
     <label className="block text-sm">
-      <span className="text-xs text-muted">{label}</span>
+      <span className="flex items-center gap-2 text-xs text-muted">
+        {label}
+        {link && <a className="text-primary hover:underline" href={link} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>Open</a>}
+      </span>
       {multiline
         ? <textarea className={cls} rows={3} value={v} onChange={(e) => setV(e.target.value)} onBlur={save} />
-        : <input className={cls} type={type} value={v} onChange={(e) => setV(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />}
+        : <input className={cls} type={type} list={list} value={v} onChange={(e) => setV(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />}
+      {hint && <span className="block px-1.5 text-xs text-faint">{hint}</span>}
     </label>
   );
 }
@@ -324,7 +338,7 @@ function PersonPanel({ id, stages, lists, fields, nameOf, onClose, onChanged, on
   return (
     <aside className="flex w-96 shrink-0 flex-col border-l border-hairline bg-white" data-testid="person-panel">
       <div className="flex items-center gap-2 border-b border-hairline px-4 py-2">
-        <UserRound className="size-6 text-faint" strokeWidth={1.5} />
+        {p ? <Avatar person={p} size="size-8" /> : <UserRound className="size-6 text-faint" strokeWidth={1.5} />}
         <h2 className="min-w-0 flex-1 truncate font-semibold">{p ? p.name || p.email : ''}</h2>
         <button className="rounded-md p-1.5 text-danger hover:bg-hover" title="Delete" onClick={() => p && window.confirm(`Delete ${p.name || p.email} from People? This cannot be undone.`) && remove.mutate()} data-testid="person-delete">
           <Trash2 className="size-4" />
@@ -346,6 +360,10 @@ function PersonPanel({ id, stages, lists, fields, nameOf, onClose, onChanged, on
           <Editable label="Company" value={p.company ?? ''} onSave={(v) => save.mutate({ company: v })} />
           <Editable label="Title" value={p.title ?? ''} onSave={(v) => save.mutate({ title: v })} />
           <Editable label="Phone" value={p.phone ?? ''} onSave={(v) => save.mutate({ phone: v })} />
+          <Editable label="Website" type="url" value={p.website ?? ''} onSave={(v) => save.mutate({ website: v })} link={p.website} />
+          <Editable label="Timezone" value={p.timezone ?? ''} onSave={(v) => save.mutate({ timezone: v })} hint={p.timezone ? localTime(p.timezone) : 'America/New_York, Europe/London, UTC'} list="people-timezones" />
+          <datalist id="people-timezones">{TIME_ZONES.map((z) => <option key={z} value={z} />)}</datalist>
+          <Editable label="Avatar URL" type="url" value={p.avatarUrl ?? ''} onSave={(v) => save.mutate({ avatarUrl: v })} />
           {fields.map((f) => f.type === 'choice' ? (
             <label key={f.key} className="block text-sm">
               <span className="text-xs text-muted">{f.label}</span>
@@ -408,6 +426,26 @@ function AddPersonDialog({ list, onClose, onAdded }: { list: PeopleList | null; 
     </Dialog>
   );
 }
+
+/** The person's picture from their avatar URL, else their initials; a picture that does not load falls back too. */
+function Avatar({ person, size }: { person: Person; size: string }) {
+  const [broken, setBroken] = useState(false);
+  const initials = (person.name || person.email).split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
+  if (person.avatarUrl && !broken) {
+    return <img src={person.avatarUrl} alt="" className={`${size} shrink-0 rounded-full object-cover`} referrerPolicy="no-referrer" onError={() => setBroken(true)} />;
+  }
+  return <span className={`${size} inline-flex shrink-0 items-center justify-center rounded-full bg-primary-tint text-[10px] font-semibold text-primary-deep`}>{initials}</span>;
+}
+
+/** The time where they are now, from their time zone: "3:42 PM where they are". */
+function localTime(tz: string): string {
+  try { return `${new Intl.DateTimeFormat(undefined, { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(new Date())} where they are`; } catch { return ''; }
+}
+
+/** Time zone suggestions: the runtime's list where it has one. */
+const TIME_ZONES: string[] = (() => {
+  try { return (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf('timeZone'); } catch { return ['UTC']; }
+})();
 
 /** A centred dialog over the page; Escape or the backdrop closes it. */
 export function Dialog({ title, onClose, children, wide = false }: { title: string; onClose(): void; children: React.ReactNode; wide?: boolean }) {

@@ -13,6 +13,9 @@ export interface Person {
   company?: string;
   title?: string;
   phone?: string;
+  website?: string;
+  timezone?: string;
+  avatarUrl?: string;
   notes?: string;
   stageId: string | null;
   fields: Record<string, FieldValue>;
@@ -57,6 +60,9 @@ export interface PersonPatch {
   company?: string;
   title?: string;
   phone?: string;
+  website?: string;
+  timezone?: string;
+  avatarUrl?: string;
   notes?: string;
   stageId?: string | null;
   fields?: Record<string, FieldValue>;

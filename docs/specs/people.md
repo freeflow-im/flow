@@ -56,7 +56,9 @@ not a list, and deleting a list never deletes its people.
 
 ### 3.3 Extra fields
 
-- Name and email are fixed. Company, title, phone and notes are built in, because almost every list has them.
+- Name and email are fixed. Company, title, phone, website, timezone, avatar URL and notes are built in, because
+  almost every list has them. A website without a scheme gets https; a timezone is an IANA name (`America/New_York`,
+  `UTC`); an avatar URL is an http or https address.
 - Any other column is an **extra field**, defined once for the organization: a `key`, a label, and a type: `text`,
   `number`, `date`, `url` or `choice` (with its options).
 - A person's values are kept in `people.fields` as JSON, keyed by `key`. A value is checked against the field's type when

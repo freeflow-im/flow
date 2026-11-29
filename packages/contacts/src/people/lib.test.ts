@@ -13,7 +13,7 @@ describe('People helpers', () => {
 
   it('offers the built-in fields, the extra fields, new and skip', () => {
     const values = targetOptions([{ key: 'plan', label: 'Plan', type: 'text' }]).map((o) => o.value);
-    expect(values).toEqual(['email', 'name', 'first_name', 'last_name', 'company', 'title', 'phone', 'notes', 'field:plan', 'new', 'skip']);
+    expect(values).toEqual(['email', 'name', 'first_name', 'last_name', 'company', 'title', 'phone', 'website', 'timezone', 'avatarUrl', 'notes', 'field:plan', 'new', 'skip']);
   });
 
   it('needs one email column and no field twice', () => {
