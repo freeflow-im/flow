@@ -3,6 +3,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { appToolContexts, describeInApp } from '../apps';
+import { runnerOf } from '../registry';
 import type { PublishInput } from '../events/core';
 import type { CallerContext } from '../org/routes/compat';
 import { csvCell, guessMapping, keyOf, parseCsv, planImport } from './model';
@@ -255,15 +256,26 @@ describe('People object', () => {
     expect(people.describe(OTHER, [], 'person', a.id)).toBeNull();
   });
 
-  it('is reached by the organization id for tools and references', async () => {
+  it('runs its tools on the organization\'s object, by stage and list name', async () => {
     const { people } = world();
     const seen: string[] = [];
     const env = { PEOPLE: { idFromName: (n: string) => { seen.push(n); return n; }, get: () => people } };
-    await people.handle(new Request('https://flow.test/v1/people', { method: 'POST', body: JSON.stringify({ email: 'a@x.test' }) }), MEMBER);
-    // People has no tools yet in this phase's manifest: no context. References still resolve by organization.
-    expect(Object.keys(appToolContexts(env, async () => MEMBER, 'https://flow.test'))).not.toContain('contacts');
-    const r = await describeInApp(env, { organizationId: 'org-1', app: 'people', kind: 'list', id: 'l_none' }, MEMBER, []);
-    expect(r).toBeNull();
-    expect(seen).toContain('org-1');
+    const apps = appToolContexts(env, async () => MEMBER, 'https://app.example');
+    expect(Object.keys(apps)).toContain('people');
+    const run = (name: string, input: Record<string, unknown>) => runnerOf('mcp', name)!.run({ apps } as never, input) as Promise<Record<string, any>>;
+    await run('create_people_list', { name: 'Fair 2026' });
+    const added = await run('add_people', { people: [{ email: 'ann@x.test', name: 'Ann', company: 'Acme' }], list: 'fair 2026', stage: 'Lead' });
+    expect(added.added).toEqual([{ id: expect.any(String), email: 'ann@x.test', name: 'Ann', company: 'Acme', stage: 'Lead', lists: ['Fair 2026'], url: expect.stringMatching(/^https:\/\/app\.example\/contacts\/\?person=p_/) }]);
+    const id = added.added[0].id as string;
+    expect((await run('update_person', { id, stage: 'Customer' })).person.stage).toBe('Customer');
+    expect((await run('list_people', { stage: 'customer' })).people.map((p: { email: string }) => p.email)).toEqual(['ann@x.test']);
+    expect((await run('find_person', { q: 'acme' })).total).toBe(1);
+    const pre = await run('import_people_csv', { csv: 'Email,Name\nbob@x.test,Bob\n', list: 'Fair 2026', preview: true });
+    expect(pre).toMatchObject({ preview: true, added: 1, updated: 0 });
+    expect((await run('list_people_lists', {})).lists).toEqual([{ id: expect.any(String), name: 'Fair 2026', people: 1 }]);
+    await expect(run('list_people', { list: 'Nope' })).rejects.toThrow(/No list named Nope/);
+    expect(seen.every((n) => n === 'org-1')).toBe(true);
+    // A reference resolves by the organization.
+    expect(await describeInApp(env, { organizationId: 'org-1', app: 'people', kind: 'person', id }, MEMBER, [])).toMatchObject({ title: 'Ann', role: 'editor' });
   });
 });

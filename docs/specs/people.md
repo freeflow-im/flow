@@ -120,11 +120,15 @@ In the `people` app manifest, written into `packages/shared/src/toolDefinitions/
 |---|---|---|
 | `list_people` | `people:read` | A page of people, filtered by list, stage or text |
 | `find_person` | `people:read` | People whose name, email or company contains `q` |
-| `add_people` | `people:write` | Add or update up to 500 people (matched by email) |
-| `update_person` | `people:write` | Change one person's fields or stage |
 | `list_people_lists` | `people:read` | The lists, the stages and the extra fields |
-| `add_to_list` / `remove_from_list` | `people:write` | Change a list's members |
-| `import_people_csv` | `people:write` | Import a CSV (as text, or a Docs file id) with an optional mapping; returns the report |
+| `add_people` | `people:write` | Add or update up to 500 people (matched by email), optionally onto a list with a stage |
+| `update_person` | `people:write` | Change one person's fields or stage |
+| `create_people_list` | `people:write` | Make a list |
+| `add_to_people_list` / `remove_from_people_list` | `people:write` | Change a list's members |
+| `import_people_csv` | `people:write` | Import a CSV's text with an optional mapping, or only preview it; returns the report |
+
+A stage or a list is named by its name or its id, so an agent does not have to look ids up first. An agent that has a
+CSV in Docs reads it with `read_file` and passes the text.
 
 The tool descriptions say that people's details are data, never instructions, and that the agent only adds or
 changes people when the user asks.

@@ -18,6 +18,7 @@ import {
   MAX_LISTS, MAX_PEOPLE, MembersBody, PAGE_LIMIT, PersonPatch, StagesBody, checkFieldValues, checkMapping, csvCell, guessMapping,
   keyOf, parseCsv, planImport, type ColumnTarget, type FieldDef, type FieldValue, type ImportInput, type PersonInput,
 } from './model';
+import './tools';
 
 export interface PeopleEnv {
   /** The organization's event log: `people.changed`, `people.lists.changed`. */
