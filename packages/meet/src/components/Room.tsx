@@ -8,7 +8,8 @@
 // layout (docs/specs/meetings.md, P2); remote audio plays from an <audio> per person.
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import RealtimeKitClient, { type RecordingState, type RTKParticipant, type RTKSelf } from '@cloudflare/realtimekit';
-import { playJoinChime } from '../lib/chime';
+import { playJoinChime, playPeerJoinSound } from '../lib/chime';
+import { joinSound, seenAtJoin } from '../lib/joinSound';
 import { Check, ChevronLeft, Circle, Eye, EyeOff, Link2, Lock, LockOpen, Maximize2, MessageSquare, Mic, MicOff, Minimize2, MonitorUp, PhoneOff, Pin, PinOff, Settings, Square, Users, Video, VideoOff, X } from 'lucide-react';
 import type { MeetingDTO, MeetingPreviewDTO } from '@flow/shared';
 import { agentIdOf, api, isGuestId, MeetApiError, meetingUrl, signInUrl } from '../api';
@@ -133,6 +134,21 @@ function useReplaced(client: Client, replaces: string | null): ReadonlyMap<strin
     };
   }, [client, replaces]);
   return replaced;
+}
+
+/** A short sound when another person joins: only the meeting's first four people, each once (lib/joinSound.ts). */
+function useJoinSound(client: Client): void {
+  useEffect(() => {
+    const joined = client.participants.joined;
+    let seen = seenAtJoin(client.self, joined.toArray());
+    const onJoin = (p: RTKParticipant) => {
+      const r = joinSound(seen, p);
+      seen = r.seen;
+      if (r.play) void playPeerJoinSound();
+    };
+    joined.on('participantJoined', onJoin);
+    return () => void joined.off('participantJoined', onJoin);
+  }, [client]);
 }
 
 /**
@@ -386,6 +402,7 @@ function PanelTab({ label, selected, dot, onClick }: { label: string; selected: 
 function InRoom({ client, info, replaces, onLeft }: { client: Client; info: RoomInfo; replaces: string | null; onLeft: () => void }) {
   useRoomUpdates(client);
   const replaced = useReplaced(client, replaces);
+  useJoinSound(client);
   const [panel, setPanel] = useState<Panel | null>(null);
   const toggle = (p: Panel) => setPanel((cur) => (cur === p ? null : p));
   // Messages posted while the Chat tab is closed: the dot on the Chat button.
