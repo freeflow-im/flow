@@ -18,6 +18,8 @@ export interface Folders {
   search(scope: ScopeArg, text: string): Promise<string[]>;
   /** Remove an empty folder. */
   remove(scope: ScopeArg, path: string): 'ok' | 'not-empty' | 'missing';
+  /** Give a folder a new path in the same root, with everything in it. */
+  rename(scope: ScopeArg, path: string, to: string): 'ok' | 'exists' | 'missing';
 }
 
 /** One grant on a folder or on something in it, with what the share index names its object by (host.onGrantChange). */
@@ -98,6 +100,31 @@ export class FolderStore implements Folders {
     if (used) return 'not-empty';
     this.db.prepare(`DELETE FROM folders WHERE ${where.sql} AND path = ?`).run(...where.params, path);
     this.db.prepare("DELETE FROM grants WHERE object_kind = 'folder' AND object_id = ?").run(folderObjectId(scopeKey(scope), path));
+    return 'ok';
+  }
+
+  /**
+   * Give the folder `path` the path `to` in the same root (a new name, in the same parent): the folders in it, the
+   * documents and stored files in them, and the grants on each folder (named by path, server/access.ts) follow.
+   */
+  rename(scope: ScopeArg, path: string, to: string): 'ok' | 'exists' | 'missing' {
+    if (!path || !this.exists(scope, path)) return 'missing';
+    if (to === path) return 'ok';
+    if (this.exists(scope, to)) return 'exists';
+    const where = scopeWhere(scope);
+    const key = scopeKey(scope);
+    const moved = (p: string) => to + p.slice(path.length);
+    const under = underFolder('path', path);
+    const paths = (this.db.prepare(`SELECT path FROM folders WHERE ${where.sql} AND ${under.sql}`).all(...where.params, ...under.params) as { path: string }[]).map((r) => r.path);
+    const setPath = this.db.prepare(`UPDATE folders SET path = ? WHERE ${where.sql} AND path = ?`);
+    for (const p of paths) {
+      setPath.run(moved(p), ...where.params, p);
+      renameFolderObject(this.db, folderObjectId(key, p), folderObjectId(key, moved(p)));
+    }
+    const inside = underFolder('folder', path);
+    for (const table of ['sheets', 'stored_files'] as const) {
+      this.db.prepare(`UPDATE ${table} SET folder = ? || substr(folder, ?) WHERE ${where.sql} AND ${inside.sql}`).run(to, path.length + 1, ...where.params, ...inside.params);
+    }
     return 'ok';
   }
 

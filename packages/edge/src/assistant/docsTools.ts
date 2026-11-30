@@ -355,6 +355,13 @@ export async function runDocsToolByHttp(name: string, input: Record<string, unkn
       if (a.status !== 200) throw refused(a);
       return JSON.stringify({ deleted: true, folder: path });
     }
+    case 'rename_folder': {
+      const path = folderPathOf(input.path, false);
+      const a = await call(docs, 'POST', `/api/folders/rename?${placeQuery(place)}&folder=${enc(path)}`, { name: input.name });
+      if (a.status === 404) throw noFolder(path, 'list_folder shows the folders there are.');
+      if (a.status !== 200) throw refused(a);
+      return JSON.stringify({ renamed: true, from: path, folder: a.data.folder.path });
+    }
     default:
       // web_search and image_search: no store, so they run as they do in-process.
       return runDocsTool(name, input, env);

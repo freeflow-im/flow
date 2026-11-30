@@ -388,6 +388,8 @@ export class LocalFolder {
 /** The library's folders are the directories of the mounted folder. */
 export class LocalFolders implements Folders {
   private folder: LocalFolder;
+  /** Told of each directory renamed, so the stores that know files by their path follow (LocalSheetStore, LocalFileStore). */
+  readonly renamed: ((from: string, to: string) => void)[] = [];
 
   constructor(folder: LocalFolder) {
     this.folder = folder;
@@ -435,6 +437,16 @@ export class LocalFolders implements Folders {
     if (entries.some((e) => e !== '.DS_Store')) return 'not-empty';
     for (const e of entries) rmSync(path.join(dir, e));
     rmdirSync(dir);
+    return 'ok';
+  }
+
+  rename(_scope: ScopeArg, p: string, to: string): 'ok' | 'exists' | 'missing' {
+    if (!p || !this.folder.isDir(p)) return 'missing';
+    if (to === p) return 'ok';
+    // A name that differs only in case is the same directory on macOS and Windows: renaming it is still allowed.
+    if (existsSync(this.folder.abs(to)) && p.toLowerCase() !== to.toLowerCase()) return 'exists';
+    renameSync(this.folder.abs(p), this.folder.abs(to));
+    for (const fn of this.renamed) fn(p, to);
     return 'ok';
   }
 }
@@ -708,6 +720,22 @@ export class LocalSheetStore extends SheetStore {
     this.db.prepare('UPDATE sheets SET file = ?, title = ?, folder = ? WHERE id = ?').run(r.file, r.title, r.folder, r.id);
   }
 
+  /** A directory was renamed (LocalFolders.rename): the documents in it, and what is known of their files, follow. */
+  folderRenamed(from: string, to: string): void {
+    const moved = (p: string) => to + p.slice(from.length);
+    const isUnder = (p: string) => p.startsWith(`${from}/`);
+    for (const known of [this.written, this.lost] as Map<string, unknown>[]) {
+      for (const [k, v] of [...known]) {
+        if (!isUnder(k)) continue;
+        known.delete(k);
+        known.set(moved(k), v);
+      }
+    }
+    const rows = this.db.prepare('SELECT id, file FROM sheets WHERE substr(file, 1, ?) = ?').all(from.length + 1, `${from}/`) as { id: string; file: string }[];
+    const set = this.db.prepare('UPDATE sheets SET file = ?, folder = ? WHERE id = ?');
+    for (const r of rows) set.run(moved(r.file), parentFolder(moved(r.file)), r.id);
+  }
+
   /** Renaming a document renames its file. */
   override rename(ownerId: ViewerArg, id: string, title: string, kind?: DocKind): SheetMeta | null {
     const r = this.row(ownerId, id, kind);
@@ -849,6 +877,11 @@ export class LocalFileStore extends FileStore {
     const filename = path.posix.basename(to);
     this.db.prepare('UPDATE stored_files SET filename = ?, folder = ? WHERE id = ?').run(filename, folder, id);
     return { ...f.meta, filename, folder: folder || undefined };
+  }
+
+  /** A directory was renamed (LocalFolders.rename): the stored files in it follow. */
+  folderRenamed(from: string, to: string): void {
+    this.db.prepare('UPDATE stored_files SET folder = ? || substr(folder, ?) WHERE folder = ? OR substr(folder, 1, ?) = ?').run(to, from.length + 1, from, from.length + 1, `${from}/`);
   }
 
   /** Renaming a file renames it on disk (numbered if the name is taken). */

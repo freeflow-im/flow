@@ -156,6 +156,15 @@ describe('Docs tools over HTTP', () => {
         where.set(id, folder);
         return Response.json({ ok: true });
       },
+      'POST /api/folders/rename': (req, body) => {
+        const p = q(req, 'folder');
+        if (!made.has(p)) return Response.json({ error: 'Folder not found' }, { status: 404 });
+        const to = [p.split('/').slice(0, -1).join('/'), (body as { name: string }).name].filter(Boolean).join('/');
+        if (made.has(to)) return Response.json({ error: 'There is already a folder called “Taken” here.' }, { status: 409 });
+        made.delete(p);
+        made.add(to);
+        return Response.json({ folder: { name: (body as { name: string }).name, path: to } });
+      },
       'DELETE /api/folders': (req) => {
         const p = q(req, 'folder');
         if (!made.has(p)) return Response.json({ error: 'Folder not found' }, { status: 404 });
@@ -179,6 +188,11 @@ describe('Docs tools over HTTP', () => {
     await run(f, ORG_FILES, 'move_file', { ids: ['d1', 'f1'], folder: '' });
     expect(await run(f, ORG_FILES, 'delete_folder', { path: 'Invoices/2026' })).toEqual({ deleted: true, folder: 'Invoices/2026' });
     await expect(run(f, ORG_FILES, 'delete_folder', { path: 'Invoices/2026' })).rejects.toThrow(/no folder/);
+    made.add('Taken');
+    await expect(run(f, ORG_FILES, 'rename_folder', { path: 'Invoices', name: 'Taken' })).rejects.toThrow(/already a folder/);
+    await expect(run(f, ORG_FILES, 'rename_folder', { path: 'Nowhere', name: 'X' })).rejects.toThrow(/no folder/);
+    expect(await run(f, ORG_FILES, 'rename_folder', { path: 'Invoices', name: 'Bills' })).toEqual({ renamed: true, from: 'Invoices', folder: 'Bills' });
+    expect(f.calls).toContain('POST /api/folders/rename?workspace=org-1&shared=1&folder=Invoices');
     expect(f.calls.slice(0, 5)).toEqual([
       'GET /api/library?workspace=org-1&shared=1&folder=', 'GET /api/library?workspace=org-1&shared=1&folder=Nowhere',
       'POST /api/folders?workspace=org-1&shared=1&folder=', 'POST /api/folders?workspace=org-1&shared=1&folder=Invoices',

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { access, atLeast, folderObjectId } from './access.ts';
+import { access, atLeast, folderObjectId, grant } from './access.ts';
 import { runServerTool, validateToolInput, type FolderTools, type ServerToolEnv } from './agent/tools.ts';
 import { openDb, type DB } from './db.ts';
 import { FileStore } from './files.ts';
@@ -90,6 +90,31 @@ describe('folder tools', () => {
 
     await expect(run(envFor(orgRoot, 'bob'), 'delete_folder', { path: 'Shared' })).rejects.toThrow(/Only the person who made/);
     expect(await run(ann, 'delete_folder', { path: 'Shared' })).toEqual({ deleted: true, folder: 'Shared' });
+  });
+
+  it('rename a folder with what is in it, and the grants on its folders follow', async () => {
+    const env = envFor(orgRoot, 'ann');
+    await run(env, 'create_folder', { path: 'Clients/Acme/Old' });
+    await run(env, 'create_folder', { path: 'Clients/Beta' });
+    const doc = await sheets.createDoc(orgRoot, 'Brief', { type: 'doc', content: [] } as never);
+    const pdf = await files.create(orgRoot, 'contract.pdf', 'application/pdf', Buffer.from('%PDF-1.4'));
+    await run(env, 'move_file', { ids: [doc.id], folder: 'Clients/Acme' });
+    await run(env, 'move_file', { ids: [pdf.id], folder: 'Clients/Acme/Old' });
+    const key = scopeKey(orgRoot);
+    grant(db, 'folder', folderObjectId(key, 'Clients/Acme/Old'), 'account:acct-carol', 'viewer', 'ann');
+
+    await expect(run(env, 'rename_folder', { path: 'Clients/Acme', name: 'Beta' })).rejects.toThrow(/already a folder called "Beta"/);
+    await expect(run(env, 'rename_folder', { path: 'Clients/Acme', name: 'a/b' })).rejects.toThrow(/cannot be empty/);
+    await expect(run(env, 'rename_folder', { path: 'Nowhere', name: 'X' })).rejects.toThrow(/no folder/);
+    expect(await run(env, 'rename_folder', { path: 'Clients/Acme', name: 'Acme Corp' })).toEqual({ renamed: true, from: 'Clients/Acme', folder: 'Clients/Acme Corp' });
+
+    expect((await run(env, 'list_folder', { folder: 'Clients' })).folders).toEqual(['Clients/Acme Corp', 'Clients/Beta']);
+    expect((await run(env, 'list_folder', { folder: 'Clients/Acme Corp' })).docs).toEqual([{ id: doc.id, kind: 'doc', title: 'Brief' }]);
+    expect((await run(env, 'list_folder', { folder: 'Clients/Acme Corp/Old' })).files.map((f: { id: string }) => f.id)).toEqual([pdf.id]);
+    expect(folders.store.exists(orgRoot, 'Clients/Acme')).toBe(false);
+    const grantOn = (p: string) => db.prepare("SELECT principal FROM grants WHERE object_kind = 'folder' AND object_id = ? AND principal LIKE 'account:%'").get(folderObjectId(key, p));
+    expect(grantOn('Clients/Acme/Old')).toBeUndefined();
+    expect(grantOn('Clients/Acme Corp/Old')).toEqual({ principal: 'account:acct-carol' });
   });
 
   it('are not available without the folders', async () => {

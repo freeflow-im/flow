@@ -31,6 +31,13 @@ export class Favorites {
     return !!this.db.prepare('SELECT 1 FROM favorites WHERE user_id = ? AND ref = ?').get(userId, ref);
   }
 
+  /** A folder was renamed: it and the folders in it keep their places among the favorites (only `userId`'s, when given). */
+  renameFolder(from: string, to: string, userId?: string): void {
+    const who = userId === undefined ? '' : ' AND user_id = ?';
+    const args = userId === undefined ? [] : [userId];
+    this.db.prepare(`UPDATE OR REPLACE favorites SET ref = ? || substr(ref, ?) WHERE (ref = ? OR substr(ref, 1, ?) = ?)${who}`).run(to, from.length + 1, from, from.length + 1, `${from}/`, ...args);
+  }
+
   /** The favorites, the newest first. */
   list(userId: string): { ref: string; addedAt: string }[] {
     return (this.db.prepare('SELECT ref, added_at FROM favorites WHERE user_id = ? ORDER BY added_at DESC, rowid DESC').all(userId) as { ref: string; added_at: string }[]).map((r) => ({ ref: r.ref, addedAt: r.added_at }));

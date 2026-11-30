@@ -192,6 +192,8 @@ export function toolLabel(name: string, i: Input): string {
     }
     case 'delete_folder':
       return `Deleted the folder “${String(i.path ?? '')}”`;
+    case 'rename_folder':
+      return `Renamed the folder “${String(i.path ?? '')}” to “${String(i.name ?? '')}”`;
     case 'list_docs':
       return typeof i.query === 'string' && i.query ? `Searched your documents for “${i.query}”` : 'Listed your documents';
     case 'create_doc':
