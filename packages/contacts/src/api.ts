@@ -36,6 +36,17 @@ export async function request<T>(method: string, path: string, body?: unknown): 
   return (await res.json()) as T;
 }
 
+/** What a vCard import did (POST /v1/contacts/import). */
+export interface ImportResult { added: number; updated: number; skipped: number; photos: number; photoFailed: string[]; contacts: Contact[] }
+
+/** A raw body (a photo) to the API, answered as JSON like `request`. */
+async function upload<T>(method: string, path: string, body: Blob): Promise<T> {
+  const res = await fetch(inWorkspace(path), { method, credentials: 'same-origin', headers: { accept: 'application/json', 'content-type': body.type || 'application/octet-stream' }, body });
+  const j = (await res.json().catch(() => null)) as (T & { error?: { code?: string; message?: string } }) | null;
+  if (!res.ok || !j) throw new ContactsApiError(j?.error?.code ?? 'server_error', j?.error?.message ?? `${res.status} ${res.statusText}`, res.status);
+  return j;
+}
+
 /** What an own contact is made or changed with. */
 export interface ContactFields { name: string; emails: string[]; phone: string; orgName: string; notes: string }
 
@@ -44,6 +55,11 @@ export const contactsApi = {
   add: async (f: ContactFields) => (await request<{ contact: Contact }>('POST', '/v1/contacts', f)).contact,
   update: async (id: string, f: ContactFields) => (await request<{ contact: Contact }>('PATCH', `/v1/contacts/${encodeURIComponent(id)}`, f)).contact,
   remove: (id: string) => request<{ ok: true }>('DELETE', `/v1/contacts/${encodeURIComponent(id)}`),
+  setPhoto: async (id: string, image: Blob) => (await upload<{ contact: Contact }>('PUT', `/v1/contacts/${encodeURIComponent(id)}/photo`, image)).contact,
+  removePhoto: async (id: string) => (await request<{ contact: Contact }>('DELETE', `/v1/contacts/${encodeURIComponent(id)}/photo`)).contact,
+  importVCards: (vcf: string) => request<ImportResult>('POST', '/v1/contacts/import', { vcf }),
+  /** A photo's address for an <img>, naming the organization like every request. */
+  photoSrc: (photoUrl: string) => inWorkspace(photoUrl),
   shared: async () => (await request<{ org: boolean }>('GET', '/v1/contacts/share')).org,
   share: async (org: boolean) => (await request<{ org: boolean }>('PUT', '/v1/contacts/share', { org })).org,
   /** The DM channel with a member (Chat's upsert), for the chat-message intent. */
