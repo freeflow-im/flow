@@ -8,6 +8,10 @@
 // people the person wrote to from Mail (the Mail object of the same account, its accounts' contacts with `sent` > 0).
 // Each change to an own contact publishes `contacts.changed` to the account alone.
 //
+// Photos (an own contact's, or one from an imported vCard's PHOTO): the image in R2 (BLOBS) under
+// `contacts/<accountId>/<contact hex>/<version>`, resized when Cloudflare Images is bound, served at
+// /v1/contacts/:id/photo (a shared contact's by its owner's object, to a reader the list is shared with).
+//
 // Ids: an own contact is `<accountId>:<12 hex>`, so a reference to it names the object that resolves it (apps.ts); a member
 // is `member:<accountId>` and a Mail correspondent `mail:<address>`, neither stored.
 import { DurableObject } from 'cloudflare:workers';
@@ -20,6 +24,8 @@ import { ownerMismatch, ownerRefusal } from '../perAccount';
 import { ApiError } from '../errors';
 import { sendMail, type MailEnv } from '../mail';
 import { EmailBody, compose, loadAttachments, memberAddress, membersOf, resolveRecipients, withinHourly, type FileReach } from './email';
+import { toWebp, setImagesEnv } from '../org/lib/images';
+import { fetchablePhotoUrl, imageType, parseVCards, type ImageType, type VCardContact } from './vcard';
 import './tools';
 
 export interface ContactsEnv extends MailEnv {
@@ -35,6 +41,10 @@ export interface ContactsEnv extends MailEnv {
   CONTACTS?: DurableObjectNamespace<Contacts>;
   /** The organization's Docs object: a Docs file attached to an email to members (email.ts). */
   DOCS?: DurableObjectNamespace<import('../docs/object').Docs>;
+  /** Contact photos. */
+  BLOBS?: R2Bucket;
+  /** Cloudflare Images: a photo resized before it is kept; without it, kept as it came. */
+  IMAGES?: ImagesBinding;
 }
 
 export type ContactSource = 'own' | 'member' | 'shared' | 'mail';
@@ -51,6 +61,8 @@ export interface ContactDTO {
   owner?: { accountId: string; name: string };
   userId?: string;
   accountId?: string;
+  /** The contact's photo, same origin with the session (versioned: a new photo is a new address). */
+  photoUrl?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -62,6 +74,17 @@ export const CONTACTS_DDL: readonly string[] = [
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
   ...GRANTS_DDL,
 ];
+
+/** Columns added after the first release, each once (ALTER fails when it is already there). photo_key (2026-11-29): the R2 key of the photo. */
+const ADDED_COLUMNS: readonly string[] = ['ALTER TABLE contacts ADD COLUMN photo_key TEXT'];
+
+/** A photo as uploaded or imported: at most 5 MB in, resized to fit 512 px when Images is bound. */
+export const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+const PHOTO_SIZE = 512;
+/** A vCard file: at most 20 MB (photos inline), 500 cards, 50 photo URLs fetched. */
+const VCF_MAX_CHARS = 20 * 1024 * 1024;
+const IMPORT_MAX_CARDS = 500;
+const IMPORT_MAX_FETCHES = 50;
 
 /** The grant's object: the account's list, named by the account. */
 const LIST = 'list';
@@ -77,6 +100,7 @@ export const NewContact = z.object({
   notes: z.string().max(4000).optional(),
 }).strict();
 export const ContactPatch = NewContact.partial().strict();
+export const ImportBody = z.object({ vcf: z.string().min(1).max(VCF_MAX_CHARS) }).strict();
 export const ShareBody = z.object({ org: z.boolean() }).strict();
 
 const badRequest = (message: string) => new ApiError(400, 'bad_request', message);
@@ -89,11 +113,15 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   throw badRequest(issue ? `${issue.path.join('.') || 'body'}: ${issue.message}` : 'invalid body');
 }
 
-interface Row { id: string; name: string; emails: string; phone: string | null; org_name: string | null; notes: string | null; created_at: number; updated_at: number }
+interface Row { id: string; name: string; emails: string; phone: string | null; org_name: string | null; notes: string | null; photo_key: string | null; created_at: number; updated_at: number }
+
+/** A photo's address: the contact's photo route with the key's version, so a changed photo is never served from a cache. */
+export const photoUrlOf = (id: string, key: string) => `/v1/contacts/${encodeURIComponent(id)}/photo?v=${key.slice(key.lastIndexOf('/') + 1)}`;
 
 const toContact = (r: Row, source: ContactSource = 'own'): ContactDTO => ({
   id: r.id, source, name: r.name, emails: JSON.parse(r.emails) as string[],
   ...(r.phone ? { phone: r.phone } : {}), ...(r.org_name ? { orgName: r.org_name } : {}), ...(r.notes ? { notes: r.notes } : {}),
+  ...(r.photo_key ? { photoUrl: photoUrlOf(r.id, r.photo_key) } : {}),
   createdAt: new Date(r.created_at).toISOString(), updatedAt: new Date(r.updated_at).toISOString(),
 });
 
@@ -126,6 +154,8 @@ export class Contacts extends DurableObject<ContactsEnv> {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     for (const ddl of CONTACTS_DDL) this.sql.exec(ddl);
+    for (const add of ADDED_COLUMNS) try { this.sql.exec(add); } catch { /* already added */ }
+    setImagesEnv(env);
     this.routes();
   }
 
@@ -196,13 +226,8 @@ export class Contacts extends DurableObject<ContactsEnv> {
     });
     app.post('/v1/contacts', async (c) => {
       const b = parse(NewContact, await json(c));
-      const count = Number(this.sql.exec('SELECT COUNT(*) AS n FROM contacts').toArray()[0]?.n ?? 0);
-      if (count >= MAX_CONTACTS) throw badRequest(`at most ${MAX_CONTACTS} contacts`);
-      const now = Date.now();
-      const id = `${this.state('owner_account_id')}:${[...crypto.getRandomValues(new Uint8Array(6))].map((x) => x.toString(16).padStart(2, '0')).join('')}`;
-      this.sql.exec('INSERT INTO contacts (id, name, emails, phone, org_name, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        id, b.name, JSON.stringify([...new Set(b.emails ?? [])]), b.phone || null, b.orgName || null, b.notes || null, now, now);
-      const contact = toContact(this.row(id)!);
+      if (this.count() >= MAX_CONTACTS) throw badRequest(`at most ${MAX_CONTACTS} contacts`);
+      const contact = toContact(this.row(this.insert(b))!);
       await this.publish('added', contact, c.env.caller!);
       return c.json({ contact }, 201);
     });
@@ -219,10 +244,49 @@ export class Contacts extends DurableObject<ContactsEnv> {
     });
     // Email to members of the organization (email.ts): every recipient checked against the directory, then one message each.
     app.post('/v1/contacts/email', async (c) => c.json(await this.emailMembers(c.env.caller!, parse(EmailBody, await json(c)))));
+    // Photos: the image as the body (PNG, JPEG, GIF or WebP, read from its bytes), taken away, and served.
+    app.put('/v1/contacts/:id/photo', async (c) => {
+      const had = this.row(c.req.param('id'));
+      if (!had) throw notFound();
+      const bytes = new Uint8Array(await c.req.arrayBuffer());
+      if (bytes.byteLength > PHOTO_MAX_BYTES) throw new ApiError(400, 'image_too_large', `a photo is at most ${PHOTO_MAX_BYTES / 1024 / 1024} MB`);
+      const type = imageType(bytes);
+      if (!type) throw new ApiError(400, 'unsupported_image', 'use a PNG, JPEG, GIF or WebP image');
+      await this.setPhoto(had, bytes, type);
+      const contact = toContact(this.row(had.id)!);
+      await this.publish('updated', contact, c.env.caller!);
+      return c.json({ contact });
+    });
+    app.delete('/v1/contacts/:id/photo', async (c) => {
+      const had = this.row(c.req.param('id'));
+      if (!had) throw notFound();
+      if (had.photo_key) {
+        this.sql.exec('UPDATE contacts SET photo_key = NULL, updated_at = ? WHERE id = ?', Date.now(), had.id);
+        await this.dropBlob(had.photo_key);
+      }
+      const contact = toContact(this.row(had.id)!);
+      await this.publish('updated', contact, c.env.caller!);
+      return c.json({ contact });
+    });
+    app.get('/v1/contacts/:id/photo', async (c) => {
+      const id = c.req.param('id');
+      const owner = id.slice(0, id.lastIndexOf(':'));
+      if (owner && owner !== this.state('owner_account_id')) {
+        // A contact on a list shared with the caller: its owner's object decides, and serves it.
+        const ns = this.env.CONTACTS;
+        const res = ns ? await ns.get(ns.idFromName(owner)).sharedPhoto(c.env.caller!, id).catch(() => null) : null;
+        if (!res) throw new ApiError(404, 'not_found', 'no such photo');
+        return res;
+      }
+      return (await this.photoResponse(id)) ?? (() => { throw new ApiError(404, 'not_found', 'no such photo'); })();
+    });
+    // A vCard file (.vcf): each card a contact, an address already on one of the person's contacts updating that one.
+    app.post('/v1/contacts/import', async (c) => c.json(await this.importVCards(parse(ImportBody, await json(c)).vcf, c.env.caller!)));
     app.delete('/v1/contacts/:id', async (c) => {
       const had = this.row(c.req.param('id'));
       if (!had) throw notFound();
       this.sql.exec('DELETE FROM contacts WHERE id = ?', had.id);
+      if (had.photo_key) await this.dropBlob(had.photo_key);
       await this.publish('deleted', toContact(had), c.env.caller!);
       return c.json({ ok: true });
     });
@@ -282,6 +346,107 @@ export class Contacts extends DurableObject<ContactsEnv> {
       } : {}),
       ...(ORG ? { chat: (path: string) => ORG.get(ORG.idFromName(org)).handle(new Request(`${origin}${path}`), caller, null) } : {}),
     };
+  }
+
+  // ---- photos and import ------------------------------------------------------------------------------------------------
+
+  private count(): number {
+    return Number(this.sql.exec('SELECT COUNT(*) AS n FROM contacts').toArray()[0]?.n ?? 0);
+  }
+
+  /** A new own contact; its id. */
+  private insert(b: z.infer<typeof NewContact>): string {
+    const now = Date.now();
+    const id = `${this.state('owner_account_id')}:${hex(6)}`;
+    this.sql.exec('INSERT INTO contacts (id, name, emails, phone, org_name, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      id, b.name, JSON.stringify([...new Set(b.emails ?? [])]), b.phone || null, b.orgName || null, b.notes || null, now, now);
+    return id;
+  }
+
+  /** A contact's photo replaced: resized to fit when Images is bound, put in R2 under a new version, the old one deleted. */
+  private async setPhoto(had: Row, bytes: Uint8Array, type: ImageType): Promise<void> {
+    const blobs = this.env.BLOBS;
+    if (!blobs) throw new ApiError(503, 'unavailable', 'photo storage is not available here');
+    const small = await toWebp(bytes, { width: PHOTO_SIZE, height: PHOTO_SIZE, fit: 'scale-down' }, 85);
+    const key = `contacts/${had.id.replace(':', '/')}/${hex(8)}`;
+    await blobs.put(key, small ? small.bytes : bytes, { httpMetadata: { contentType: small ? small.contentType : type } });
+    this.sql.exec('UPDATE contacts SET photo_key = ?, updated_at = ? WHERE id = ?', key, Date.now(), had.id);
+    if (had.photo_key) await this.dropBlob(had.photo_key);
+  }
+
+  private async dropBlob(key: string): Promise<void> {
+    await this.env.BLOBS?.delete(key).catch((err: Error) => console.warn(`[contacts] photo ${key}: ${err.message.slice(0, 200)}`));
+  }
+
+  /** An own contact's photo as served: private to the session, cached for good (its address names its version). */
+  private async photoResponse(id: string): Promise<Response | null> {
+    const key = this.row(id)?.photo_key;
+    const obj = key ? await this.env.BLOBS?.get(key) : null;
+    if (!obj) return null;
+    return new Response(obj.body, {
+      headers: { 'content-type': obj.httpMetadata?.contentType ?? 'application/octet-stream', 'content-disposition': 'inline', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' },
+    });
+  }
+
+  /** A contact's photo for a reader the list is shared with (an RPC from the reader's own object); null otherwise. */
+  async sharedPhoto(reader: CallerContext, id: string): Promise<Response | null> {
+    if (!this.state('owner_account_id') || !this.readerRole(reader)) return null;
+    return this.photoResponse(id);
+  }
+
+  /** A photo from a vCard's URL: http(s) to a public name, 8 s, 5 MB, an image by its bytes; null when it is not one. */
+  private async fetchPhoto(raw: string): Promise<{ bytes: Uint8Array; type: ImageType } | null> {
+    const url = fetchablePhotoUrl(raw);
+    if (!url) return null;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000), headers: { accept: 'image/*' } });
+      if (!res.ok || Number(res.headers.get('content-length') ?? 0) > PHOTO_MAX_BYTES) return null;
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const type = bytes.byteLength <= PHOTO_MAX_BYTES ? imageType(bytes) : null;
+      return type ? { bytes, type } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The cards of a vCard file as contacts: new ones added, a card whose address one already has updating it (photo too). */
+  private async importVCards(vcf: string, caller: CallerContext): Promise<{ added: number; updated: number; skipped: number; photos: number; photoFailed: string[]; contacts: ContactDTO[] }> {
+    const cards = parseVCards(vcf);
+    if (!cards.length) throw badRequest('vcf: no contacts in that file (is it a vCard?)');
+    const byEmail = new Map<string, Row>();
+    for (const r of this.rows()) for (const e of JSON.parse(r.emails) as string[]) if (!byEmail.has(e)) byEmail.set(e, r);
+    let added = 0, updated = 0, skipped = 0, photos = 0, fetches = 0;
+    const photoFailed: string[] = [], touched = new Map<string, 'added' | 'updated'>();
+    for (const card of cards.slice(0, IMPORT_MAX_CARDS)) {
+      const fields = NewContact.safeParse(fieldsOfCard(card));
+      if (!fields.success) { skipped++; continue; }
+      const had = fields.data.emails?.map((e) => byEmail.get(e)).find(Boolean);
+      let id: string;
+      if (had) {
+        const b = fields.data;
+        const emails = JSON.stringify([...new Set([...(JSON.parse(had.emails) as string[]), ...(b.emails ?? [])])].slice(0, 20));
+        this.sql.exec('UPDATE contacts SET name = ?, emails = ?, phone = ?, org_name = ?, notes = ?, updated_at = ? WHERE id = ?',
+          b.name, emails, b.phone || had.phone, b.orgName || had.org_name, b.notes || had.notes, Date.now(), had.id);
+        id = had.id;
+        updated++;
+      } else {
+        if (this.count() >= MAX_CONTACTS) { skipped++; continue; }
+        id = this.insert(fields.data);
+        for (const e of fields.data.emails ?? []) byEmail.set(e, this.row(id)!);
+        added++;
+      }
+      if (!touched.has(id)) touched.set(id, had ? 'updated' : 'added');
+      const p = card.photo;
+      if (!p || !this.env.BLOBS) continue;
+      const image = p.kind === 'inline' ? (p.bytes.byteLength <= PHOTO_MAX_BYTES ? p : null) : fetches++ < IMPORT_MAX_FETCHES ? await this.fetchPhoto(p.url) : null;
+      if (!image) { photoFailed.push(card.name); continue; }
+      try { await this.setPhoto(this.row(id)!, image.bytes, image.type); photos++; } catch (err) { console.warn(`[contacts] import photo: ${(err as Error).message.slice(0, 200)}`); photoFailed.push(card.name); }
+    }
+    skipped += Math.max(0, cards.length - IMPORT_MAX_CARDS);
+    const contacts = [...touched.keys()].map((id) => toContact(this.row(id)!));
+    for (const contact of contacts) await this.publish(touched.get(contact.id)!, contact, caller);
+    console.log(`[contacts] import: ${added} added, ${updated} updated, ${skipped} skipped, ${photos} photo(s), ${photoFailed.length} photo(s) not read`);
+    return { added, updated, skipped, photos, photoFailed, contacts };
   }
 
   // ---- the merge ------------------------------------------------------------------------------------------------------
@@ -430,3 +595,10 @@ export class Contacts extends DurableObject<ContactsEnv> {
     }
   }
 }
+
+const hex = (n: number) => [...crypto.getRandomValues(new Uint8Array(n))].map((x) => x.toString(16).padStart(2, '0')).join('');
+
+/** A card's fields as a new contact's body. */
+const fieldsOfCard = (c: VCardContact) => ({
+  name: c.name, ...(c.emails.length ? { emails: c.emails } : {}), ...(c.phone ? { phone: c.phone } : {}), ...(c.orgName ? { orgName: c.orgName } : {}), ...(c.notes ? { notes: c.notes } : {}),
+});

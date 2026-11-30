@@ -12,6 +12,7 @@ This file keeps two things:
 
 ## Parity
 
+- **Contact photos and vCard import are on web and desktop only (2026-11-29, Taskboard task 44).** They are in the suite's Contacts app, which macOS and iOS do not have; the contacts tools leave photos out (deliberate, as for the rest of Contacts).
 - **Emailing a People list is on web and desktop only (2026-11-29, Taskboard task 62).** The composer and Emails sent are in the suite's Contacts app, which macOS and iOS do not have; the unsubscribe pages work in any browser (deliberate, as for the rest of People).
 - **People is on web and desktop only (2026-11-29, Taskboard task 60).** The People view is in the suite's Contacts app, which macOS and iOS do not have; agents reach the same people through the MCP tools (deliberate, as for the rest of Contacts).
 - **Skipping an upload a Docs folder already has is on web and desktop only (2026-11-28, Taskboard task 57).** It is in the suite's Docs file list, which macOS and iOS open in the browser (deliberate). The MCP Docs desktop app keeps numbering a copy (`notes 2.md`, deliberate), and the ChatGPT plugin's library, which uploads through its own ticket route, still adds a second file (gap to close).

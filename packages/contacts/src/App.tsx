@@ -1,13 +1,14 @@
 // FreeFlow Contacts: the suite bar, then a switch between My contacts and People (docs/specs/people.md §11).
 // My contacts: a search box, the merged list grouped by source on the left, the open contact's card on the right with its
 // addresses as chips (a member's opens a DM in Chat, any other is copied), add, edit and delete for the person's own
-// contacts, and the switch that shares them with the organization. People: the organization's leads, prospects and
+// contacts (a photo too, or many at once from a vCard file), and the switch that shares them with the organization. People: the organization's leads, prospects and
 // customers (people/PeopleView.tsx), kept apart from the person's own contacts.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, MessageSquare, Plus, Trash2, UserRound } from 'lucide-react';
+import { Camera, Copy, MessageSquare, Plus, Trash2, Upload } from 'lucide-react';
 import { intent } from '@flow/suite-bar';
 import { contactsApi, ContactsApiError, setContactsWorkspace, type ContactFields } from './api';
+import { Avatar } from './components/Avatar';
 import { ContactsSuiteBar } from './components/ContactsSuiteBar';
 import { GuestsChatOnly, NoOrganization } from './components/NoOrganization';
 import { useOrganizations } from './hooks/organization';
@@ -61,6 +62,23 @@ export function App() {
     onError: (e) => setNotice(errorText(e)),
   });
   const remove = useMutation({ mutationFn: contactsApi.remove, onSuccess: () => { setOpenId(null); void refresh(); }, onError: (e) => setNotice(errorText(e)) });
+  const photo = useMutation({
+    mutationFn: (p: { id: string; image: File | null }) => (p.image ? contactsApi.setPhoto(p.id, p.image) : contactsApi.removePhoto(p.id)),
+    onSuccess: () => void refresh(),
+    onError: (e) => setNotice(errorText(e)),
+  });
+  const importVcf = useMutation({
+    mutationFn: async (file: File) => contactsApi.importVCards(await file.text()),
+    onSuccess: (r) => {
+      const n = r.added + r.updated;
+      setNotice(`Imported ${n} contact${n === 1 ? '' : 's'}${r.updated ? ` (${r.updated} already here, updated)` : ''}${r.photos ? `, ${r.photos} with a photo` : ''}${r.skipped ? `; ${r.skipped} skipped` : ''}${r.photoFailed.length ? `. No photo could be read for ${r.photoFailed.join(', ')}.` : '.'}`);
+      if (r.contacts[0]) setOpenId(r.contacts[0].id);
+      void refresh();
+    },
+    onError: (e) => setNotice(errorText(e)),
+  });
+  const vcfInput = useRef<HTMLInputElement>(null);
+  const photoInput = useRef<HTMLInputElement>(null);
   const share = useMutation({ mutationFn: contactsApi.share, onSuccess: () => void refresh(), onError: (e) => setNotice(errorText(e)) });
 
   async function onChip(address: string) {
@@ -123,6 +141,10 @@ export function App() {
               <button className="rounded-md p-1.5 text-primary hover:bg-hover" title="Add a contact" onClick={() => setEditing({ id: null, fields: blank })}>
                 <Plus className="size-5" />
               </button>
+              <button className="rounded-md p-1.5 text-primary hover:bg-hover disabled:opacity-50" title="Import contacts from a vCard (.vcf) file" disabled={importVcf.isPending} onClick={() => vcfInput.current?.click()} data-testid="import-vcard">
+                <Upload className="size-5" />
+              </button>
+              <input ref={vcfInput} type="file" accept=".vcf,.vcard,text/vcard,text/x-vcard" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importVcf.mutate(f); }} />
             </div>
             <label className="flex items-center gap-2 px-3 pb-3 text-xs text-muted">
               <input type="checkbox" checked={!!shared.data} disabled={!shared.isSuccess || share.isPending} onChange={(e) => share.mutate(e.target.checked)} data-testid="share-toggle" />
@@ -136,8 +158,13 @@ export function App() {
                   <h2 className="px-3 pt-3 pb-1 text-xs font-semibold uppercase tracking-wide text-faint">{g.label}</h2>
                   {g.contacts.map((c) => (
                     <button key={c.id} onClick={() => { setOpenId(c.id); setEditing(null); }} className={`block w-full px-3 py-1.5 text-left text-sm hover:bg-hover ${c.id === openId ? 'bg-selected-blue' : ''}`}>
-                      <span className="block truncate">{c.name}</span>
-                      <span className="block truncate text-xs text-muted">{c.owner ? `${c.owner.name}’s · ` : ''}{c.emails[0] ?? c.orgName ?? ''}</span>
+                      <span className="flex items-center gap-2">
+                        <Avatar name={c.name} photoUrl={c.photoUrl} size={28} />
+                        <span className="min-w-0">
+                          <span className="block truncate">{c.name}</span>
+                          <span className="block truncate text-xs text-muted">{c.owner ? `${c.owner.name}’s · ` : ''}{c.emails[0] ?? c.orgName ?? ''}</span>
+                        </span>
+                      </span>
                     </button>
                   ))}
                 </section>
@@ -155,13 +182,24 @@ export function App() {
             ) : open ? (
               <div className="max-w-lg">
                 <div className="mb-4 flex items-center gap-3">
-                  <UserRound className="size-10 text-faint" strokeWidth={1.5} />
+                  {open.source === 'own' ? (
+                    <button className="group relative shrink-0 rounded-full" title={open.photoUrl ? 'Change the photo' : 'Add a photo'} disabled={photo.isPending} onClick={() => photoInput.current?.click()} data-testid="change-photo">
+                      <Avatar name={open.name} photoUrl={open.photoUrl} size={64} />
+                      <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/40 text-white opacity-0 group-hover:opacity-100">
+                        <Camera className="size-5" />
+                      </span>
+                    </button>
+                  ) : (
+                    <Avatar name={open.name} photoUrl={open.photoUrl} size={64} />
+                  )}
+                  <input ref={photoInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) photo.mutate({ id: open.id, image: f }); }} />
                   <div className="min-w-0 flex-1">
                     <h1 className="truncate text-lg font-semibold">{open.name}</h1>
                     <p className="text-xs text-muted">{open.source === 'own' ? 'My contact' : open.source === 'member' ? 'Member of the organization' : open.source === 'shared' ? `Shared by ${open.owner?.name ?? 'a member'}` : 'Someone you wrote to'}</p>
                   </div>
                   {open.source === 'own' && (
                     <>
+                      {open.photoUrl && <button className="rounded-md px-2 py-1 text-sm text-muted hover:bg-hover" disabled={photo.isPending} onClick={() => photo.mutate({ id: open.id, image: null })} data-testid="remove-photo">Remove photo</button>}
                       <button className="rounded-md border border-border px-2 py-1 text-sm hover:bg-hover" onClick={() => setEditing({ id: open.id, fields: fieldsOf(open) })}>Edit</button>
                       <button className="rounded-md p-1.5 text-danger hover:bg-hover" title="Delete" onClick={() => window.confirm(`Delete ${open.name}?`) && remove.mutate(open.id)}>
                         <Trash2 className="size-4" />

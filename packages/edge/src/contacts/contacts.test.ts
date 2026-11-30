@@ -2,6 +2,7 @@
 // merge of members, shared lists and Mail's correspondents, `describe`), the routes through the Worker, the tools through the
 // registry with the kernel's app contexts (apps.ts), and a reference resolved by the manifest alone. Over node:sqlite with
 // stand-in Org, Events, Directory and Mail objects; Ann and Bob are members of org-1, Cy of org-2.
+import { readFileSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import app, { type Env } from '../index';
@@ -373,5 +374,87 @@ describe('email to members', () => {
     expect(out.sent).toEqual([{ name: 'Ann', address: 'ann@acme.freeflow.im' }]);
     expect(sent[0]!.attachments[0].filename).toBe('report.pdf');
     await expect(runnerOf('mcp', 'email_members')!.run({ apps } as never, { to: ['dee@outside.test'], subject: 'x', body: 'x' })).rejects.toThrow(/not a member/);
+  });
+});
+
+describe('contact photos', () => {
+  /** R2 as a map: what was put, with its content type. */
+  const withBlobs = () => {
+    const w = world();
+    const blobs = new Map<string, { bytes: Uint8Array; type?: string }>();
+    w.env.BLOBS = {
+      put: async (key: string, v: Uint8Array | ArrayBuffer, o?: { httpMetadata?: { contentType?: string } }) => void blobs.set(key, { bytes: new Uint8Array(v as ArrayBuffer), type: o?.httpMetadata?.contentType }),
+      get: async (key: string) => { const b = blobs.get(key); return b ? { body: new Response(b.bytes as Uint8Array<ArrayBuffer>).body, httpMetadata: { contentType: b.type } } : null; },
+      delete: async (key: string) => void blobs.delete(key),
+    };
+    const raw = async (who: CallerContext, method: string, path: string, body?: BodyInit) => w.of(who.account!.id).handle(new Request(`https://edge.test${path}`, { method, ...(body !== undefined ? { body } : {}) }), who);
+    return { ...w, blobs, raw };
+  };
+  const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
+  const vcf = readFileSync(new URL('./fixtures/apple-photo.vcf', import.meta.url), 'utf8');
+  const enc = encodeURIComponent;
+
+  it('keeps a photo in R2, serves it at a versioned address, replaces and removes it, and drops it with the contact', async () => {
+    const { call, raw, blobs, published } = withBlobs();
+    const id = (await call(ANN, 'POST', '/v1/contacts', { name: 'Pic' })).j.contact.id as string;
+    expect((await raw(ANN, 'PUT', `/v1/contacts/${enc(id)}/photo`, new TextEncoder().encode('<svg/>'))).status).toBe(400);
+    let res = await raw(ANN, 'PUT', `/v1/contacts/${enc(id)}/photo`, JPEG);
+    const first = ((await res.json()) as { contact: ContactDTO }).contact.photoUrl!;
+    expect(first).toMatch(new RegExp(`^/v1/contacts/${enc(id)}/photo\\?v=[0-9a-f]{16}$`));
+    expect(blobs.size).toBe(1);
+    res = await raw(ANN, 'GET', first);
+    expect(res.headers.get('content-type')).toBe('image/jpeg');
+    expect(res.headers.get('cache-control')).toContain('immutable');
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(JPEG);
+    const second = ((await (await raw(ANN, 'PUT', `/v1/contacts/${enc(id)}/photo`, JPEG)).json()) as { contact: ContactDTO }).contact.photoUrl!;
+    expect(second).not.toBe(first);
+    expect(blobs.size).toBe(1);
+    expect((await call(ANN, 'DELETE', `/v1/contacts/${enc(id)}/photo`)).j.contact.photoUrl).toBeUndefined();
+    expect(blobs.size).toBe(0);
+    expect((await raw(ANN, 'GET', `/v1/contacts/${enc(id)}/photo`)).status).toBe(404);
+    await raw(ANN, 'PUT', `/v1/contacts/${enc(id)}/photo`, JPEG);
+    await call(ANN, 'DELETE', `/v1/contacts/${enc(id)}`);
+    expect(blobs.size).toBe(0);
+    expect(published.filter((e) => (e.data as { change: string }).change === 'updated').length).toBe(4);
+  });
+
+  it('serves a shared contact’s photo to a member the list is shared with, and to no one else', async () => {
+    const { call, raw } = withBlobs();
+    const id = (await call(ANN, 'POST', '/v1/contacts', { name: 'Pic' })).j.contact.id as string;
+    await raw(ANN, 'PUT', `/v1/contacts/${enc(id)}/photo`, JPEG);
+    expect((await raw(BOB, 'GET', `/v1/contacts/${enc(id)}/photo`)).status).toBe(404);
+    await call(ANN, 'PUT', '/v1/contacts/share', { org: true });
+    const seen = (await call(BOB, 'GET', '/v1/contacts')).j.contacts.find((c: ContactDTO) => c.id === id);
+    expect(seen).toMatchObject({ source: 'shared' });
+    const res = await raw(BOB, 'GET', seen.photoUrl);
+    expect(res.status).toBe(200);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(JPEG);
+    expect((await raw(CY, 'GET', `/v1/contacts/${enc(id)}/photo`)).status).toBe(404);
+  });
+
+  it('imports a vCard: the card a contact with its photo; again, the same address updates it', async () => {
+    const { call, raw, blobs } = withBlobs();
+    let r = await call(ANN, 'POST', '/v1/contacts/import', { vcf });
+    expect(r.s).toBe(200);
+    expect(r.j).toMatchObject({ added: 1, updated: 0, skipped: 0, photos: 1, photoFailed: [] });
+    const c = r.j.contacts[0] as ContactDTO;
+    expect(c).toMatchObject({ name: 'Avery Example', emails: ['avery@example.com', 'avery.work@example.org'], orgName: 'Example Studio' });
+    const res = await raw(ANN, 'GET', c.photoUrl!);
+    expect(res.headers.get('content-type')).toBe('image/jpeg');
+    r = await call(ANN, 'POST', '/v1/contacts/import', { vcf: vcf.replace('Example Studio', 'New Studio') });
+    expect(r.j).toMatchObject({ added: 0, updated: 1, photos: 1 });
+    expect(r.j.contacts[0]).toMatchObject({ id: c.id, orgName: 'New Studio' });
+    expect(blobs.size).toBe(1);
+    expect((await call(ANN, 'POST', '/v1/contacts/import', { vcf: 'not a card' })).s).toBe(400);
+  });
+
+  it('fetches a URL photo, and reports one that is not an image', async () => {
+    const { call } = withBlobs();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (u) => String(u).includes('good') ? new Response(JPEG) : new Response('<html>', { headers: { 'content-type': 'text/html' } }));
+    const card = (n: string, url: string) => `BEGIN:VCARD\nVERSION:4.0\nFN:${n}\nPHOTO;VALUE=uri:${url}\nEND:VCARD\n`;
+    const r = await call(ANN, 'POST', '/v1/contacts/import', { vcf: card('Good', 'https://img.example.com/good.jpg') + card('Bad', 'https://img.example.com/bad') + card('Local', 'http://127.0.0.1/x.jpg') });
+    expect(r.j).toMatchObject({ added: 3, photos: 1, photoFailed: ['Bad', 'Local'] });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fetchMock.mockRestore();
   });
 });

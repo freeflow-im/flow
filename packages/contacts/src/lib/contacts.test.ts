@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chipAction, groupContacts, type Contact } from './contacts';
+import { chipAction, groupContacts, initials, type Contact } from './contacts';
 
 const c = (source: Contact['source'], name: string, emails: string[], extra: Partial<Contact> = {}): Contact => ({ id: `${source}:${name}`, source, name, emails, ...extra });
 const LIST: Contact[] = [
@@ -32,5 +32,12 @@ describe('the merged list on the page', () => {
     expect(chipAction('Bob@Acme.freeflow.im', LIST)).toEqual({ kind: 'dm', userId: 'u-bob', name: 'Bob' });
     expect(chipAction('dee@outside.test', LIST)).toEqual({ kind: 'copy', address: 'dee@outside.test' });
     expect(chipAction('zed@quill.test', LIST)).toEqual({ kind: 'copy', address: 'zed@quill.test' });
+  });
+
+  it('draws initials for a contact with no photo: first and last word, at most two letters', () => {
+    expect(initials('Tom Genoni')).toBe('TG');
+    expect(initials('  ada  ')).toBe('A');
+    expect(initials('Jürgen von Müller')).toBe('JM');
+    expect(initials('— ')).toBe('?');
   });
 });

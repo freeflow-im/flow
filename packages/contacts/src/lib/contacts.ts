@@ -15,6 +15,16 @@ export interface Contact {
   owner?: { accountId: string; name: string };
   userId?: string;
   accountId?: string;
+  /** The photo's address (same origin, versioned), when the contact has one. */
+  photoUrl?: string;
+}
+
+/** A name's initials for an avatar with no photo: the first letters of the first and last words, at most two. */
+export function initials(name: string): string {
+  const words = name.trim().split(/\s+/).filter((w) => /\p{L}|\p{N}/u.test(w));
+  const first = [...(words[0] ?? '')][0] ?? '';
+  const last = words.length > 1 ? [...words[words.length - 1]!][0] ?? '' : '';
+  return (first + last).toUpperCase() || '?';
 }
 
 /** The groups in the order the page lists them, with their headings. */
