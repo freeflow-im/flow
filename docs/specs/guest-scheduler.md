@@ -247,3 +247,11 @@ Where the build differs from the plan above:
 - **The account menu (2026-11-12).** The suite bar's account menu asks `GET /v1/calendar/scheduler` when it opens and shows
   "Copy booking link" (the page is on) or "Create booking page" (it is not; goes to `/calendar/?booking=1`), and nothing when
   Calendar does not answer for the account (`suite-bar/src/bookingLink.ts`).
+- **Agents (2026-11-29).** `GET /v1/book/:token/schedule?tz=&from=YYYY-MM-DD&days=14` (also `/calendar/book/<token>.json`,
+  any origin may read it) returns the page, `schedule: [{ duration, days: [{ date, slots }] }]` for every length offered
+  (starts as ISO with the zone's offset; at most 31 days), and a `book` block describing `POST /v1/book/:token`, which is
+  unchanged. The guest page's left panel has a "Copy instructions" button, with the text in a folded "Agent instructions" section below it (`src/book/agent.ts`): text for the
+  guest's own agent, one that can read their calendar, to fetch the schedule, pick a free start and book it. A JSON POST
+  was chosen over a form POST (an agent then gets a JSON answer with `manageUrl`) and over WebMCP (only a browser agent on
+  the page could use it; it can be added on top later). The same rate limits apply: 60 reads a minute and 5 bookings an
+  hour per address, 20 bookings a day per page.

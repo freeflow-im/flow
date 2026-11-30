@@ -163,7 +163,36 @@ describe('the guest scheduler', () => {
     expect((await w.guest('POST', `/v1/book/${token}`, { start: '2026-11-16T18:00:00Z', duration: 30, name: 'Cy', email: 'cy@example.com', website: 'x' }, '198.51.100.1')).s).toBe(400);
   });
 
-  it('with FreeFlow Meet as the place, gives each booking its own meeting link, which moving it keeps', async () => {
+  it('gives an agent the whole schedule at the page\'s .json, and books a start exactly as it was given', async () => {
+    const w = world();
+    const { token } = await turnedOn(w);
+    let r = await w.guest('GET', `/calendar/book/${token}.json?tz=${encodeURIComponent(LA)}&days=7`);
+    expect(r.s).toBe(200);
+    expect(r.h.get('access-control-allow-origin')).toBe('*');
+    expect(r.j).toMatchObject({ timezone: LA, from: '2026-11-12', to: '2026-11-19', page: { ownerName: 'Ann Lee', durations: [30, 60] }, book: { method: 'POST', url: `https://app.test/v1/book/${token}` } });
+    expect(r.j.schedule.map((s: { duration: number }) => s.duration)).toEqual([30, 60]);
+    const days = r.j.schedule[0].days as { date: string; slots: string[] }[];
+    // Today from noon (four hours' notice), in the zone asked for, with its offset; no weekend.
+    expect(days[0]).toMatchObject({ date: '2026-11-12' });
+    expect(days[0]!.slots[0]).toBe('2026-11-12T12:00:00-08:00');
+    expect(days.map((d) => d.date)).toEqual(['2026-11-12', '2026-11-13', '2026-11-16', '2026-11-17', '2026-11-18']);
+    expect(days[2]!.slots[0]).toBe('2026-11-16T09:00:00-08:00');
+    expect(JSON.stringify(r.j)).not.toMatch(/acct-ann|calendarId/);
+
+    const start = days[2]!.slots[0]!;
+    r = await w.guest('POST', r.j.book.url.replace('https://app.test', ''), { start, duration: 30, name: 'Bo Guest', email: 'bo@example.com', tz: LA });
+    expect(r.s).toBe(201);
+    expect(r.j.booking.start).toBe('2026-11-16T17:00:00.000Z');
+    r = await w.guest('GET', `/calendar/book/${token}.json?tz=${encodeURIComponent(LA)}&from=2026-11-16&days=1`);
+    expect(r.j.schedule[0].days[0].slots).not.toContain(start);
+
+    // Bad windows are refused; an unknown token is the same 404 as the API's.
+    expect((await w.guest('GET', `/calendar/book/${token}.json?days=40`)).s).toBe(400);
+    expect((await w.guest('GET', `/calendar/book/${token}.json?from=soon`)).s).toBe(400);
+    expect((await w.guest('GET', '/calendar/book/zzzz-zzzz-zzzz.json')).s).toBe(404);
+  });
+
+  it('with FreeFlow Meet as the place,gives each booking its own meeting link, which moving it keeps', async () => {
     const w = world();
     const made: unknown[][] = [];
     w.env.ORG = { idFromName: (n: string) => n, get: () => ({ createMeetingForAccount: async (...a: unknown[]) => (made.push(a), 'kqd-wmzt-fra') }) };

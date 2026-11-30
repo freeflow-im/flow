@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { routeOf } from './api';
+import { agentInstructions } from './agent';
+import { routeOf, type PageInfo } from './api';
 import { addMonths, dateIn, googleLink, icsOf, monthCells } from './time';
 
 describe('the guest page', () => {
@@ -25,5 +26,15 @@ describe('the guest page', () => {
     const b = { id: 'b1', title: 'Chat, quick', ownerName: 'Ann', start: '2026-11-16T17:00:00.000Z', end: '2026-11-16T17:30:00.000Z', location: null };
     expect(icsOf(b)).toContain('DTSTART:20261116T170000Z\r\nDTEND:20261116T173000Z\r\nSUMMARY:Chat\\, quick with Ann');
     expect(googleLink(b)).toContain('dates=20261116T170000Z%2F20261116T173000Z');
+  });
+
+  it('writes agent instructions that name the schedule and the booking call for this page', () => {
+    const page = { ownerName: 'Ann Lee', title: '30 Minute Meet', durations: [30, 60] } as PageInfo;
+    const text = agentInstructions('https://app.freeflow.im/calendar/book/k7mq-x3vd-p9tr?month=2026-12#x', page);
+    expect(text).toContain('https://app.freeflow.im/calendar/book/k7mq-x3vd-p9tr.json?tz=');
+    expect(text).toContain('POST https://app.freeflow.im/v1/book/k7mq-x3vd-p9tr');
+    expect(text).toContain('Ann Lee ("30 Minute Meet")');
+    expect(text).toContain('(30, 60 minutes)');
+    expect(text).not.toContain('month=');
   });
 });
