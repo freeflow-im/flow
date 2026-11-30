@@ -758,6 +758,10 @@ function FileList() {
         await api.createFolder(place, name);
         await load();
       }}
+      onRenameFolder={otherShown ? undefined : async (path, name) => {
+        await api.renameFolder(placeAt(path), name);
+        await load();
+      }}
       onDeleteFolder={async (path) => {
         await api.deleteFolder(placeAt(path));
         await load();

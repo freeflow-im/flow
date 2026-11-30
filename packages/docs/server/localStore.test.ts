@@ -506,6 +506,32 @@ describe('a mounted folder', () => {
   });
 });
 
+describe('renaming a folder', () => {
+  it('renames the directory, and its documents, files and favorites keep their ids and places', async () => {
+    mkdirSync(at('clients', 'acme', 'old'), { recursive: true });
+    mkdirSync(at('clients', 'beta'));
+    writeFileSync(at('clients', 'acme', 'brief.md'), '# Brief\n');
+    writeFileSync(at('clients', 'acme', 'old', 'contract.pdf'), '%PDF-1.4 old');
+    const brief = (await library('clients/acme')).docs.find((d) => d.title === 'brief.md')!;
+    const contract = (await library('clients/acme/old')).files.find((f) => f.filename === 'contract.pdf')!;
+    expect((await call('POST', '/api/favorites', { folder: 'clients/acme/old', on: true })).status).toBe(200);
+
+    expect((await call('POST', '/api/folders/rename?folder=clients/acme', { name: 'beta' })).status).toBe(409);
+    expect((await call('POST', '/api/folders/rename?folder=clients/acme', { name: '../x' })).status).toBe(400);
+    expect((await call('POST', '/api/folders/rename?folder=clients/nowhere', { name: 'x' })).status).toBe(404);
+    expect((await call('POST', '/api/folders/rename?folder=clients/acme', { name: 'Acme Corp' })).body).toEqual({ folder: { name: 'Acme Corp', path: 'clients/Acme Corp' } });
+
+    expect(existsSync(at('clients', 'acme'))).toBe(false);
+    expect(readFileSync(at('clients', 'Acme Corp', 'brief.md'), 'utf8')).toBe('# Brief\n');
+    expect((await library('clients/Acme Corp')).docs.map((d) => [d.id, d.title, d.folder])).toEqual([[brief.id, 'brief.md', 'clients/Acme Corp']]);
+    expect((await library('clients/Acme Corp/old')).files.map((f) => f.id)).toEqual([contract.id]);
+    expect((await call<{ body?: unknown }>('GET', `/api/markdown/${brief.id}`)).status).toBe(200);
+    const favs = (await call<{ keys: string[] }>('GET', '/api/favorites')).body;
+    expect(favs.keys).toContain('folder:clients/Acme Corp/old');
+    await call('POST', '/api/favorites', { folder: 'clients/Acme Corp/old', on: false });
+  });
+});
+
 describe('a folder opened before it had folders', () => {
   it('puts each file listed at the top with its whole path back in its own folder', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'sheetsweb-folder-'));

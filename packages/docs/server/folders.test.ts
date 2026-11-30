@@ -117,6 +117,36 @@ describe('folders', () => {
   });
 });
 
+describe('renaming a folder', () => {
+  it('moves what is in it to the new path, keeps it a favorite, and leaves other people’s folders alone', async () => {
+    await call('POST', '/api/folders', { name: 'Clients' });
+    await call('POST', '/api/folders', { name: 'Old', folder: 'Clients' });
+    const doc = (await call<{ doc: SheetMeta }>('POST', '/api/markdown', { title: 'Brief', folder: 'Clients/Old' })).body;
+    expect((await call('POST', '/api/favorites', { folder: 'Clients/Old', on: true })).status).toBe(200);
+    // Another person's folder of the same path is theirs: it is not found, and their favorite does not move.
+    await call('POST', '/api/folders', { name: 'Clients' }, other);
+    await call('POST', '/api/favorites', { folder: 'Clients', on: true }, other);
+
+    expect((await call('POST', '/api/folders/rename?folder=Clients', { name: 'Reports' })).status).toBe(409);
+    expect((await call('POST', '/api/folders/rename?folder=Clients', { name: 'a/b' })).status).toBe(400);
+    expect((await call('POST', '/api/folders/rename?folder=Nowhere', { name: 'X' })).status).toBe(404);
+    expect((await call('POST', '/api/folders/rename?folder=Clients', { name: 'Customers' })).body).toEqual({ folder: { name: 'Customers', path: 'Customers' } });
+
+    expect((await library()).folders.map((f) => f.path)).toContain('Customers');
+    expect((await library()).folders.map((f) => f.path)).not.toContain('Clients');
+    expect((await library('Customers')).folders).toEqual([{ name: 'Old', path: 'Customers/Old' }]);
+    const moved = (await library('Customers/Old')).docs;
+    expect(moved.length).toBe(1);
+    expect(JSON.stringify(doc)).toContain(moved[0].id);
+    type Favs = { folders: { path: string }[] };
+    expect((await call<Favs>('GET', '/api/favorites')).body.folders.map((f) => f.path)).toContain('Customers/Old');
+    expect((await call<Favs>('GET', '/api/favorites', undefined, other)).body.folders.map((f) => f.path)).toEqual(['Clients']);
+    expect((await library('', other)).folders.map((f) => f.path)).toEqual(['Clients']);
+    await call('POST', '/api/favorites', { folder: 'Customers/Old', on: false });
+    await call('POST', '/api/favorites', { folder: 'Clients', on: false }, other);
+  });
+});
+
 describe('favorites', () => {
   interface Favs {
     files: { id: string; kind: string; name: string; folder: string }[];

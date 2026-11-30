@@ -254,6 +254,8 @@ export const api = {
   /** The desktop app: files by name anywhere in the home folder outside the open one, by their paths. */
   searchHome: (q: string) => request<{ files: { path: string; name: string; where: string; kind: RecentFile['kind'] }[]; truncated: boolean }>('GET', `/api/local/search?q=${encodeURIComponent(q)}`),
   createFolder: (parent: Place, name: string) => request<{ folder: FolderInfo }>('POST', '/api/folders', { name, ...placeFields(parent) }),
+  /** Rename a folder (it stays where it is); what is in it goes with it. */
+  renameFolder: (path: Place, name: string) => request<{ folder: FolderInfo }>('POST', `/api/folders/rename${inFolder(path, true)}`, { name }),
   /** Delete an empty folder. */
   deleteFolder: (path: Place) => request<{ ok: true }>('DELETE', `/api/folders${inFolder(path, true)}`),
   /** Move a document (any kind) or a stored file ('file') into a folder (of the same root). */

@@ -374,6 +374,7 @@ export async function buildApp(opts: AppOptions) {
   const storedFiles = folder ? new LocalFileStore(db, folder) : new FileStore(db, path.join(opts.dataDir, 'files'));
   await storedFiles.init();
   const folders: Folders = folder ? new LocalFolders(folder) : new FolderStore(db);
+  if (folders instanceof LocalFolders) folders.renamed.push((from, to) => (sheets as LocalSheetStore).folderRenamed(from, to), (from, to) => (storedFiles as LocalFileStore).folderRenamed(from, to));
   const uploads = new Uploads(db, sheets, storedFiles);
   // Every save and upload also goes to the object store, and a daily pass snapshots the database and
   // re-uploads anything missing (backup.ts). Restore with `npm run r2 restore <dir>`.
@@ -425,13 +426,15 @@ export async function buildApp(opts: AppOptions) {
         },
       })
     : null;
+  /** POST /api/folders/rename's rename, for rename_folder too: set when the routes are wired (`renameFolder` there). */
+  let renameFolderAt: ((req: { viewer: ViewerArg; scope: ScopeArg }, path: string, name: string) => { path: string; error?: 'forbidden' | 'missing' | 'exists' }) | null = null;
   // An organization's folder is its maker's to delete (server/access.ts), as DELETE /api/folders checks: for delete_folder.
   const mayRemoveFolder = (viewer: ViewerArg, scope: ScopeArg, path: string): boolean => {
     if (!(folders instanceof FolderStore) || !path) return true;
     const role = access(db, viewer, 'folder', folderObjectId(scopeKey(scope), path));
     return !!role && atLeast(role, 'owner');
   };
-  const agent = assistantSettings && new AgentService(new AgentStore(db), sheets, assistantSettings, { jobs: !opts.local, ...opts.agent, images, files: storedFiles, pdf: pdfMaker ?? undefined, claudeAgent, folders: { store: folders, mayRemove: mayRemoveFolder } });
+  const agent = assistantSettings && new AgentService(new AgentStore(db), sheets, assistantSettings, { jobs: !opts.local, ...opts.agent, images, files: storedFiles, pdf: pdfMaker ?? undefined, claudeAgent, folders: { store: folders, mayRemove: mayRemoveFolder, rename: (viewer, scope, path, name) => renameFolderAt!({ viewer, scope }, path, name) } });
   const jobs = new JobStore(db);
   const jobRunner = new JobRunner(jobs, opts.launchJob ?? workerLauncher(opts.dataDir));
   // A previous server process may have died (or been restarted by the job itself) with a job in flight.
@@ -1494,7 +1497,7 @@ export async function buildApp(opts: AppOptions) {
     const d = describeObject(kind, id);
     if (d) reportChange(req, d, principal, role);
   };
-  const reportChange = (req: FastifyRequest, d: ObjectDescription, principal: string, role: Role | null, silent?: boolean) => {
+  const reportChange = (req: Pick<FastifyRequest, 'viewer'>, d: ObjectDescription, principal: string, role: Role | null, silent?: boolean) => {
     if (!host?.onGrantChange) return;
     try {
       host.onGrantChange({ ...d, principal, role, actor: readerOf(req.viewer).accountId, ...(silent ? { silent } : {}) });
@@ -1507,7 +1510,7 @@ export async function buildApp(opts: AppOptions) {
    * share index follows. Each grant the old ids had is revoked, including those a move to another organization drops
    * (people and channels), and each grant the new ids have is given, silently: it is not a new share.
    */
-  const reportMove = (req: FastifyRequest, before: GrantUnder[], after: GrantUnder[]) => {
+  const reportMove = (req: Pick<FastifyRequest, 'viewer'>, before: GrantUnder[], after: GrantUnder[]) => {
     const key = (g: GrantUnder) => `${g.workspaceId}/${g.kind}/${g.id}\n${g.principal}`;
     const was = new Map(before.map((g) => [key(g), g]));
     const now = new Map(after.map((g) => [key(g), g]));
@@ -1515,6 +1518,32 @@ export async function buildApp(opts: AppOptions) {
     for (const [k, g] of was) if (!now.has(k)) reportChange(req, describe(g), g.principal, null);
     for (const [k, g] of now) if (was.get(k)?.role !== g.role) reportChange(req, describe(g), g.principal, g.role as Role, true);
   };
+  /**
+   * Rename the folder `path` in the request's root to `name` (in the same parent folder), for POST /api/folders/rename
+   * and the assistant's rename_folder. An organization's folder needs an editor (server/access.ts). The share index and
+   * the favorites follow its new path.
+   */
+  const renameFolder = (req: { viewer: ViewerArg; scope: ScopeArg }, path: string, name: string): { path: string; error?: 'forbidden' | 'missing' | 'exists' } => {
+    const to = joinFolder(parentFolder(path), name);
+    const hosted = folders instanceof FolderStore;
+    if (hosted) {
+      const role = access(db, req.viewer, 'folder', folderObjectId(scopeKey(req.scope), path));
+      if (!role) return { path, error: 'missing' };
+      if (!atLeast(role, 'editor')) return { path, error: 'forbidden' };
+    }
+    const before = hosted ? folders.grantsUnder(req.scope, path) : [];
+    const res = folders.rename(req.scope, path, to);
+    if (res !== 'ok') return { path, error: res };
+    if (hosted) reportMove(req, before, folders.grantsUnder(req.scope, to));
+    if (folder) favorites.renameFolder(FOLDER_REF + folder.abs(path), FOLDER_REF + folder.abs(to));
+    else {
+      const prefix = FOLDER_REF + folderRefPrefix(req.scope);
+      // A private folder's favorite names it by path alone, as other people's private folders may be: only its owner's follows.
+      favorites.renameFolder(prefix + path, prefix + to, scopeOf(req.scope).private ? scopeOf(req.scope).ownerId : undefined);
+    }
+    return { path: to };
+  };
+  renameFolderAt = renameFolder;
   /** A folder with everything in it into another root, at the top there under its own name (FolderStore.moveTo). */
   const moveFolderTo = async (viewer: ViewerArg, source: Scope | ScopeArg, path: string, target: Scope) => {
     const moved = (folders as FolderStore).moveTo(source, path, target);
@@ -2646,6 +2675,18 @@ export async function buildApp(opts: AppOptions) {
       if (res === 'missing') return reply.code(404).send({ error: 'Folder not found' });
       if (res === 'not-empty') return reply.code(409).send({ error: 'This folder is not empty. Move or delete what is in it first.' });
       return { ok: true };
+    });
+
+    // Rename the request's folder: `name` is its new name, in the same folder. What is in it goes with it.
+    r.post('/api/folders/rename', async (req, reply) => {
+      const name = cleanFolderName((req.body as { name?: unknown } | undefined)?.name);
+      if (!name) return reply.code(400).send({ error: 'A folder name cannot be empty, start with a dot, or contain \\ / : * ? " < > |.' });
+      if (!req.folder || !folders.exists(req.scope, req.folder)) return reply.code(404).send({ error: 'Folder not found' });
+      const res = renameFolder(req, req.folder, name);
+      if (res.error === 'forbidden') return reply.code(403).send({ error: refused('editor').message });
+      if (res.error === 'missing') return reply.code(404).send({ error: 'Folder not found' });
+      if (res.error === 'exists') return reply.code(409).send({ error: `There is already a folder called “${name}” here.` });
+      return { folder: { name, path: res.path } };
     });
 
     // The request's folder as a zip: its files in their readable formats, and the folders inside it.

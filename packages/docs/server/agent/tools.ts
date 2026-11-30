@@ -26,7 +26,7 @@ import { isTextFileType, STORED_IMAGE_RE } from '../../shared/types.ts';
 import type { SheetStore } from '../sheets.ts';
 import { fetchPublicFile, WebFetchError } from '../webFetch.ts';
 import { inScope, scopeOf, type ScopeArg, type ViewerArg } from '../scope.ts';
-import { cleanFolderPath, MAX_FOLDER_DEPTH } from '../../shared/folders.ts';
+import { cleanFolderName, cleanFolderPath, joinFolder, MAX_FOLDER_DEPTH, parentFolder } from '../../shared/folders.ts';
 import type { Folders } from '../folders.ts';
 import { contentSearchLimit, contentSearchQuery, contentSearchResult, SEARCH_CONTENT_DESCRIPTION, toSearchHit } from '../search.ts';
 
@@ -741,6 +741,12 @@ export const schemas = {
   delete_folder: z
     .object({ path: z.string().min(1).max(1000).describe('The path of the folder, such as "Old/Drafts".') })
     .describe('Delete an empty folder. A folder that still has files or folders in it is not deleted: move what is in it elsewhere first (list_folder shows it). Only when the user asks for folders to be removed.'),
+  rename_folder: z
+    .object({
+      path: z.string().min(1).max(1000).describe('The path of the folder, such as "Invoices/2026".'),
+      name: z.string().min(1).max(255).describe('Its new name: one name, without "/", such as "2026 paid". It stays in the same folder.'),
+    })
+    .describe('Rename a folder. The folders and files in it go with it. Returns its new path.'),
 
   // --- Connectors: external data sources such as Brex ---
   list_connections: z
@@ -896,6 +902,8 @@ export interface ServerToolEnv extends ServerToolEnvExtensions {
 export interface FolderTools {
   store: Folders;
   mayRemove?(viewer: ViewerArg, scope: ScopeArg, path: string): boolean;
+  /** Rename a folder as the app does (POST /api/folders/rename: access, the share index, favorites); else the store renames it. */
+  rename?(viewer: ViewerArg, scope: ScopeArg, path: string, name: string): { path: string; error?: 'forbidden' | 'missing' | 'exists' };
 }
 
 /** A folder path a folder tool was given, tidied ('' is the top), or a failure the model can correct. */
@@ -1028,6 +1036,7 @@ export async function runDocsTool(name: string, input: Record<string, unknown>, 
     case 'create_folder':
     case 'move_file':
     case 'delete_folder':
+    case 'rename_folder':
       return runFolderTool(name, input, env);
     case 'list_connections': {
       const svc = connectorService(env);
@@ -1231,6 +1240,21 @@ async function runFolderTool(name: string, input: Record<string, unknown>, env: 
       if (res === 'missing') throw noFolder(path, 'list_folder shows the folders there are.');
       if (res === 'not-empty') throw new ToolFailure(`The folder "${path}" is not empty. Move or delete what is in it first (list_folder shows it).`);
       return JSON.stringify({ deleted: true, folder: path });
+    }
+    case 'rename_folder': {
+      const path = folderPathOf(input.path, false);
+      const newName = cleanFolderName(input.name);
+      if (!newName) throw new ToolFailure('A folder name cannot be empty, start with a dot, or contain \\ / : * ? " < > |.');
+      if (!f.store.exists(scope, path)) throw noFolder(path, 'list_folder shows the folders there are.');
+      const res = f.rename ? f.rename(viewer, scope, path, newName) : (() => {
+        const to = joinFolder(parentFolder(path), newName);
+        const r = f.store.rename(scope, path, to);
+        return r === 'ok' ? { path: to } : { path, error: r };
+      })();
+      if (res.error === 'missing') throw noFolder(path, 'list_folder shows the folders there are.');
+      if (res.error === 'forbidden') throw new ToolFailure('You may not rename this folder: it needs an editor.');
+      if (res.error === 'exists') throw new ToolFailure(`There is already a folder called "${newName}" there.`);
+      return JSON.stringify({ renamed: true, from: path, folder: res.path });
     }
   }
   throw new ToolFailure(`Unknown tool "${name}".`);

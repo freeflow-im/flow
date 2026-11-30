@@ -233,6 +233,8 @@ export interface FileLibraryProps {
   up?: { folder?: string; onOpen(): void };
   onCreateFolder?(name: string): Promise<void>;
   onDeleteFolder?(path: string): Promise<void>;
+  /** Rename a folder. Adds "Rename" to a folder's menu. */
+  onRenameFolder?(path: string, name: string): Promise<void>;
   /**
    * Lists beside the folder's, each chosen with a tab next to the folder's name (Recents, Favorites). While one
    * is shown, `items` (and `folders`) are its own: each is listed with where it is and when, and can only be
@@ -405,6 +407,7 @@ export function FileLibrary(props: FileLibraryProps) {
   const [deleting, setDeleting] = useState<LibraryItem | null>(null);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [deletingFolder, setDeletingFolder] = useState<{ name: string; path: string } | null>(null);
+  const [renamingFolder, setRenamingFolder] = useState<{ name: string; path: string } | null>(null);
   // The result of "Find files" for one search text, or that it is running.
   const [found, setFound] = useState<{ text: string; folders: { name: string; path: string }[]; items: LibraryItem[]; truncated: boolean } | { text: string; searching: true } | null>(null);
   const [findError, setFindError] = useState<string | null>(null);
@@ -732,6 +735,7 @@ export function FileLibrary(props: FileLibraryProps) {
               {a.label}
             </button>
           ))}
+          {props.onRenameFolder && <button onClick={() => (setMenuFor(null), setRenamingFolder(f))}>Rename</button>}
           {props.onDeleteFolder && (
             <button className="danger" onClick={() => (setMenuFor(null), setDeletingFolder(f))}>
               Delete
@@ -1229,6 +1233,9 @@ export function FileLibrary(props: FileLibraryProps) {
       )}
       {creatingFolder && props.onCreateFolder && (
         <PromptModal title="New folder" label="Name" initial="Untitled folder" confirmText="Create" onConfirm={(name) => props.onCreateFolder!(name)} onClose={() => setCreatingFolder(false)} />
+      )}
+      {renamingFolder && props.onRenameFolder && (
+        <PromptModal title="Rename folder" label="Name" initial={renamingFolder.name} confirmText="Rename" onConfirm={(name) => props.onRenameFolder!(renamingFolder.path, name)} onClose={() => setRenamingFolder(null)} />
       )}
       {deletingFolder && props.onDeleteFolder && (
         <ConfirmModal
