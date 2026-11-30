@@ -29,6 +29,7 @@ import { assistantRoutes } from './routes/assistant';
 import { referenceRoutes } from './routes/references';
 import { contactsRoutes } from './routes/contacts';
 import { peopleRoutes } from './routes/people';
+import { newsletterRoutes } from './routes/newsletter';
 import { perfRoutes } from './routes/perf';
 import { APP_MANIFESTS } from '@flow/shared/manifests';
 
@@ -141,6 +142,8 @@ ported.route('/', perfRoutes as never);
 ported.route('/', bookRoutes as never);
 ported.route('/', contactsRoutes as never);
 ported.route('/', peopleRoutes as never);
+// People newsletters' public pages and images (no session): /v1/unsubscribe/*, /v1/newsletter-images/*.
+ported.route('/', newsletterRoutes as never);
 ported.route('/', eventRoutes as never);
 ported.route('/', referenceRoutes as never);
 ported.route('/', toolRoutes as never);

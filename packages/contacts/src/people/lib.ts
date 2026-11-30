@@ -17,6 +17,7 @@ export function targetOptions(fields: FieldDef[]): { value: string; label: strin
     { value: 'avatarUrl', label: 'Avatar URL' },
     { value: 'source', label: 'Source' },
     { value: 'createdAt', label: 'Created date' },
+    { value: 'optedOut', label: 'Opted out' },
     { value: 'notes', label: 'Notes' },
     ...fields.map((f) => ({ value: `field:${f.key}`, label: f.label })),
     { value: 'new', label: 'New field' },

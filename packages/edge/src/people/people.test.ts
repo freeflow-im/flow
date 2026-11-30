@@ -238,7 +238,7 @@ describe('People object', () => {
     const all = await call(MEMBER, 'GET', '/v1/people/export');
     expect(all.headers.get('content-type')).toContain('text/csv');
     const lines = all.text.trim().split('\r\n');
-    expect(lines[0]).toBe('Email,Name,Company,Title,Phone,Website,Timezone,Avatar URL,Notes,Stage,Lists,Source,Created,Updated');
+    expect(lines[0]).toBe('Email,Name,Company,Title,Phone,Website,Timezone,Avatar URL,Notes,Stage,Lists,Source,Created,Updated,Opted out');
     expect(lines[1]).toMatch(/^b@x\.test,'=cmd,/);
     expect(lines[2]).toMatch(/^a@x\.test,"Lee, Ann",,,,,,,,,VIP,/);
     const vip = await call(MEMBER, 'GET', `/v1/people/export?list=${list.id}`);
@@ -267,7 +267,7 @@ describe('People object', () => {
     const [p] = (await call<{ people: PersonDTO[] }>(MEMBER, 'GET', '/v1/people')).j.people;
     expect(p).toMatchObject({ name: 'Abdullah', avatarUrl: 'https://app.test/v1/avatars/1', timezone: 'UTC', website: 'https://ab.dev/' });
     const out = (await call(MEMBER, 'GET', '/v1/people/export')).text.split('\r\n');
-    expect(out[0]).toBe('Email,Name,Company,Title,Phone,Website,Timezone,Avatar URL,Notes,Stage,Lists,Source,Created,Updated');
+    expect(out[0]).toBe('Email,Name,Company,Title,Phone,Website,Timezone,Avatar URL,Notes,Stage,Lists,Source,Created,Updated,Opted out');
     expect(out[1]).toMatch(/^ab@x\.test,Abdullah,,,,https:\/\/ab\.dev\/,UTC,https:\/\/app\.test\/v1\/avatars\/1,/);
   });
 
@@ -298,7 +298,7 @@ describe('People object', () => {
       ['Abdullah', 'import', '2026-08-19T15:05:01.284Z'],
     ]);
     const out = (await call(MEMBER, 'GET', '/v1/people/export')).text.split('\r\n');
-    expect(out[0]).toBe('Email,Name,Company,Title,Phone,Website,Timezone,Avatar URL,Notes,Stage,Lists,Source,Created,Updated');
+    expect(out[0]).toBe('Email,Name,Company,Title,Phone,Website,Timezone,Avatar URL,Notes,Stage,Lists,Source,Created,Updated,Opted out');
     expect(out[1]).toMatch(/^ab@x\.test,Abdullah,.*,import,2026-08-19T15:05:01\.284Z,\d{4}-\d{2}-\d{2}T/);
   });
 

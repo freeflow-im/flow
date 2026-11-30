@@ -2286,3 +2286,12 @@ one-recipient MCP correction).
   every list uses the same set.
 - **Community email leaves Chat completely**; the old Chat behaviour need not be kept. Its renderer and send loop are a
   broadcast module of their own that Chat does not know about; newsletter sending to People lists is a later phase.
+
+## 2026-11-29 — People newsletters: an opt-out flag, sent through Cloudflare (`docs/specs/people.md` §13)
+
+- **An opt-out flag on each person, off by default, which the unsubscribe flow turns on** (operator ruling, Scott), not a
+  subscription status per list: someone who unsubscribes gets no email from any of the organization's lists. Adds and
+  imports never turn it off; only an owner or admin can.
+- **Newsletters go through Cloudflare Email Service** (operator ruling), from FreeFlow's address with the From name the
+  sender chooses and Reply-To the sender. Owners and admins send, since the email reaches people outside the
+  organization in its name.
