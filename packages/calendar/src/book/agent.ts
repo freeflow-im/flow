@@ -11,6 +11,8 @@ export function agentInstructions(pageUrl: string, page: PageInfo): string {
   return [
     `Book a meeting for me with ${page.ownerName} ("${page.title}") on their FreeFlow booking page: ${url}`,
     '',
+    'Send every request with the header "User-Agent: FreeFlow-Booking-Agent/1.0". The site refuses some default ones (Python\'s urllib gets "403 error 1010").',
+    '',
     '1. Read the open times (JSON, no sign-in needed):',
     `   GET ${url}.json?tz=<my IANA time zone>&days=14`,
     `   "schedule" lists each meeting length (${lengths} minutes) with its open start times by day. Add &from=YYYY-MM-DD for later days (at most 31 days per request).`,
@@ -18,6 +20,7 @@ export function agentInstructions(pageUrl: string, page: PageInfo): string {
     '3. Book it with a JSON request:',
     `   POST ${origin}/v1/book/${token}`,
     '   Content-Type: application/json',
+    '   User-Agent: FreeFlow-Booking-Agent/1.0',
     `   { "start": "<a start time, exactly as listed>", "duration": <minutes>, "name": "<my name>", "email": "<my email>", "note": "<optional>", "tz": "<my time zone>" }`,
     '   A 409 answer with code "slot_taken" means the time was just taken: pick another from the starts it lists.',
     '4. Tell me the time you booked, and give me the "manageUrl" from the answer: it is my link to cancel or reschedule.',

@@ -1366,6 +1366,8 @@ export class Calendar extends DurableObject<CalendarEnv> {
         ...(syncing ? { syncing: true } : {}),
         book: {
           method: 'POST', url, contentType: 'application/json',
+          // Cloudflare refuses some default user agents (Python-urllib: 403, error 1010) before the Worker sees the request.
+          headers: { 'Content-Type': 'application/json', 'User-Agent': 'FreeFlow-Booking-Agent/1.0' },
           body: { start: 'one of the starts above, exactly as given', duration: `minutes, one of: ${cfg.durations.join(', ')}`, name: "the guest's name", email: "the guest's email address", note: 'optional: anything to share before the meeting', tz: "optional: the guest's IANA time zone" },
           answers: "201 { booking, manageUrl }: manageUrl is the guest's own link to cancel or reschedule. 409 slot_taken: the time is gone; the answer lists that day's open starts.",
         },
