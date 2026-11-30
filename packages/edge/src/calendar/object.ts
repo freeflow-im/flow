@@ -33,7 +33,7 @@ import { Invites, type InviteMail, type Notified } from './invites';
 import { CALENDAR_TABLES, CalendarStore, type CalendarRow, type EventOccurrence } from './store';
 import {
   BookingBody, ConfigPatch, MINUTE, eventSummaryOf, titleOf, withDefaults, RescheduleBody, applyPatch, atMinute, busyOf, dateIn, daysWithSlots, defaultConfig, guestZone, horizonEnd, isDate, isManageToken,
-  monthWindow, newManageToken, newPageToken, normalizePageToken, openSlots, sha256, type SchedulerConfig,
+  monthWindow, newManageToken, newPageToken, normalizePageToken, openSlots, sha256, addDays, slotsByDay, type SchedulerConfig,
 } from './scheduler';
 import { bookingMail, type BookingMailInput } from './bookingMail';
 import { sendMail, type MailEnv } from '../mail';
@@ -1345,6 +1345,32 @@ export class Calendar extends DurableObject<CalendarEnv> {
     app.get('/v1/book/:token', (c) => {
       this.startOpenSync(c.env.cfg);
       return c.json({ page: this.pageInfo(c.env.cfg) });
+    });
+    // Everything an agent needs in one read (the page's `.json`, routes/book.ts): the page, every length's open starts by
+    // day over a window, and how to book one. `from` (YYYY-MM-DD, default today) and `days` (1–31, default 14) in `tz`.
+    app.get('/v1/book/:token/schedule', async (c) => {
+      const cfg = c.env.cfg, zone = guestZone(c.req.query('tz'), cfg.timezone);
+      const fromDate = c.req.query('from') ?? dateIn(Date.now(), zone);
+      if (!isDate(fromDate)) throw badRequest('from: YYYY-MM-DD');
+      const span = Number(c.req.query('days') ?? 14);
+      if (!Number.isInteger(span) || span < 1 || span > 31) throw badRequest('days: 1 to 31');
+      const toDate = addDays(fromDate, span);
+      this.startOpenSync(cfg);
+      const syncing = this.openSync ? !(await Calendar.within(this.openSync, OPEN_SYNC_WAIT_MS)) : false;
+      const from = atMinute(fromDate, 0, zone), to = atMinute(toDate, 0, zone);
+      const url = `${new URL(c.req.url).origin}/v1/book/${c.req.param('token')}`;
+      return c.json({
+        page: this.pageInfo(cfg),
+        timezone: zone, from: fromDate, to: toDate,
+        schedule: cfg.durations.map((duration) => ({ duration, days: slotsByDay(this.slotsIn(cfg, from, to, duration), zone) })),
+        ...(syncing ? { syncing: true } : {}),
+        book: {
+          method: 'POST', url, contentType: 'application/json',
+          body: { start: 'one of the starts above, exactly as given', duration: `minutes, one of: ${cfg.durations.join(', ')}`, name: "the guest's name", email: "the guest's email address", note: 'optional: anything to share before the meeting', tz: "optional: the guest's IANA time zone" },
+          answers: "201 { booking, manageUrl }: manageUrl is the guest's own link to cancel or reschedule. 409 slot_taken: the time is gone; the answer lists that day's open starts.",
+        },
+        moreDays: `${url}/schedule?from=YYYY-MM-DD&days=14&tz=${encodeURIComponent(zone)}`,
+      });
     });
     app.get('/v1/book/:token/days', (c) => days(c));
     app.get('/v1/book/:token/slots', (c) => slots(c));

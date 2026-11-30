@@ -3,8 +3,9 @@
 // at /calendar/book/m/<manage token> (the link in their confirmation) they see the booking and cancel or move it. Times
 // show in the zone the guest picks, which starts at the browser's.
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { CalendarCheck, ChevronLeft, ChevronRight, Clock, Globe, MapPin, Video } from 'lucide-react';
+import { Bot, CalendarCheck, Check, ChevronLeft, ChevronRight, Clock, Copy, Globe, MapPin, Video } from 'lucide-react';
 import { BookError, book, cancel, getDays, getManaged, getPage, getSlots, reschedule, routeOf, type Base, type Booking, type PageInfo } from './api';
+import { agentInstructions } from './agent';
 import { addMonths, allZones, browserZone, dateIn, dayTitle, fullWhen, googleLink, icsOf, monthCells, monthTitle, timeIn, zoneLabel } from './time';
 import { cn } from '../lib/utils';
 
@@ -71,7 +72,7 @@ function PageFlow({ base }: { base: Base }) {
     );
   }
   return (
-    <Shell page={page} duration={duration} tz={tz} lengths={page.durations.length > 1 ? { value: duration, onChange: chooseLength } : undefined}>
+    <Shell page={page} duration={duration} tz={tz} lengths={page.durations.length > 1 ? { value: duration, onChange: chooseLength } : undefined} aside={<AgentInstructions page={page} />}>
       {taken ? <p role="alert" className="mb-3 rounded-md border border-warn-border bg-warn-bg px-3 py-2 text-sm">{taken}</p> : null}
       <Picker base={base} page={page} duration={duration} tz={tz} setTz={setTz} onPick={(s) => { setTaken(null); setPicked(s); }} />
     </Shell>
@@ -332,8 +333,8 @@ function Confirmed({ booking, manageUrl, heading }: { booking: Booking; manageUr
 // ---- the frame -------------------------------------------------------------------------------------------------------
 
 /** The two panels: who and what on the left (and, once picked, when), the steps on the right. */
-function Shell({ page, duration, tz, when, lengths, onBack, children }: {
-  page: PageInfo; duration: number; tz: string; when?: { start: string; end: string; location?: string | null }; lengths?: { value: number; onChange(n: number): void }; onBack?(): void; children: ReactNode;
+function Shell({ page, duration, tz, when, lengths, onBack, aside, children }: {
+  page: PageInfo; duration: number; tz: string; when?: { start: string; end: string; location?: string | null }; lengths?: { value: number; onChange(n: number): void }; onBack?(): void; aside?: ReactNode; children: ReactNode;
 }) {
   const where = when && 'location' in when ? when.location : null;
   return (
@@ -365,11 +366,45 @@ function Shell({ page, duration, tz, when, lengths, onBack, children }: {
             {when ? <li className="flex items-start gap-2.5"><Globe className="mt-0.5 size-5 shrink-0" aria-hidden /><span>{tz.replace(/_/g, ' ')}</span></li> : null}
           </ul>
           {page.description ? <p className="mt-5 whitespace-pre-line text-sm text-ink">{page.description}</p> : null}
+          {aside}
         </section>
         <section className="min-w-0 flex-1 p-6 md:p-8">{children}</section>
       </div>
     </main>
   );
+}
+
+/** Text a guest gives their own AI agent so it books for them (agent.ts): a Copy button, with the text folded away below it. */
+function AgentInstructions({ page }: { page: PageInfo }) {
+  const text = useMemo(() => agentInstructions(window.location.href, page), [page]);
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    const ok = await navigator.clipboard?.writeText(text).then(() => true, () => false) || copyByCommand(text);
+    if (ok) { setCopied(true); setTimeout(() => setCopied(false), 2000); }
+  };
+  return (
+    <div className="mt-6 border-t border-hairline pt-4 text-sm">
+      <p className="flex items-start gap-2 text-muted"><Bot className="mt-0.5 size-4 shrink-0" aria-hidden /><span>Let your <strong className="font-semibold text-ink">AI agent</strong> book for you: give these instructions to an agent that can see your calendar.</span></p>
+      <button type="button" onClick={copy} className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1 font-medium hover:bg-hover">
+        {copied ? <Check className="size-4 text-primary" aria-hidden /> : <Copy className="size-4" aria-hidden />}{copied ? 'Copied' : 'Copy instructions'}
+      </button>
+      <details className="group mt-3">
+        <summary className="flex cursor-pointer list-none items-center gap-1 font-medium text-muted hover:text-primary">
+          <ChevronRight className="size-4 transition-transform group-open:rotate-90" aria-hidden />Agent instructions
+        </summary>
+        <textarea readOnly value={text} rows={10} aria-label="Agent instructions" onFocus={(e) => e.currentTarget.select()}
+          className="mt-2 block w-full resize-y rounded-md border border-border bg-transparent p-2 font-mono text-xs leading-relaxed focus:border-primary focus:outline-none" />
+      </details>
+    </div>
+  );
+}
+
+/** Where the clipboard API is refused (an embedded browser): a hidden text box, selected, and the older copy command. */
+function copyByCommand(text: string): boolean {
+  const el = document.createElement('textarea');
+  el.value = text; el.setAttribute('readonly', ''); el.style.position = 'fixed'; el.style.opacity = '0';
+  document.body.appendChild(el); el.select();
+  try { return document.execCommand('copy'); } finally { el.remove(); }
 }
 
 function Message({ title, text }: { title: string; text: string }) {

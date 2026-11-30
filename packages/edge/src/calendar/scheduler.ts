@@ -3,7 +3,7 @@
 // and its bookings and passes in the busy time it reads from its own cache; nothing here talks to a server.
 import { z } from 'zod';
 import { badRequest } from './rules';
-import { utcToWall, wallToUtc } from './tz';
+import { offsetMs, utcToWall, wallToUtc } from './tz';
 
 export const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -236,6 +236,26 @@ export function monthWindow(month: string, zone: string): Interval {
 export function daysWithSlots(slots: number[], zone: string): string[] {
   return [...new Set(slots.map((s) => dateIn(s, zone)))];
 }
+
+/** An instant as ISO 8601 with the zone's offset at that instant: `2026-12-01T09:30:00-08:00`. */
+export function isoIn(ms: number, zone: string): string {
+  const w = utcToWall(ms, zone);
+  const off = Math.round(offsetMs(ms, zone) / MINUTE), sign = off < 0 ? '-' : '+', a = Math.abs(off);
+  return `${w.y}-${pad(w.mo)}-${pad(w.d)}T${pad(w.h)}:${pad(w.mi)}:${pad(w.s)}${sign}${pad(Math.floor(a / 60))}:${pad(a % 60)}`;
+}
+
+/** Open starts grouped by their date in a zone, each start as `isoIn` gives it (the agent schedule, §10). */
+export function slotsByDay(slots: number[], zone: string): { date: string; slots: string[] }[] {
+  const out: { date: string; slots: string[] }[] = [];
+  for (const s of slots) {
+    const date = dateIn(s, zone), last = out[out.length - 1];
+    if (last?.date === date) last.slots.push(isoIn(s, zone)); else out.push({ date, slots: [isoIn(s, zone)] });
+  }
+  return out;
+}
+
+/** The date `n` days after a date (YYYY-MM-DD). */
+export const addDays = (date: string, n: number) => { let d = date; for (let i = 0; i < n; i++) d = nextDate(d); return d; };
 
 /** A zone the guest asked for, when the runtime knows it; else the page's. */
 export function guestZone(asked: string | undefined | null, fallback: string): string {
