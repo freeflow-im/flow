@@ -36,5 +36,7 @@ describe('the guest page', () => {
     expect(text).toContain('Ann Lee ("30 Minute Meet")');
     expect(text).toContain('(30, 60 minutes)');
     expect(text).not.toContain('month=');
+    // Cloudflare refuses some default user agents (Python-urllib: 403, error 1010) before the Worker.
+    expect(text).toContain('User-Agent: FreeFlow-Booking-Agent/1.0');
   });
 });
