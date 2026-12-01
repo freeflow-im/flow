@@ -21,6 +21,7 @@ beforeEach(() => {
     calls.push({ method, path, body });
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
     if (method === 'GET' && path === '/v1/workspaces/o1/mcp-keys') return json({ mcpUrl: 'https://app.test/mcp', keys });
+    if (method === 'GET' && path === '/v1/workspaces/o1/mcp-keys?all=1') return json({ mcpUrl: 'https://app.test/mcp', keys: [...keys, { id: 'k9', name: 'Bob laptop', hint: 'zzzz', createdBy: 'Bob', createdAt: '2026-11-02T00:00:00.000Z' }] });
     if (method === 'POST' && path === '/v1/workspaces/o1/mcp-keys') {
       const info = { id: 'k2', name: body.name || 'MCP key', hint: 'wxyz', createdBy: 'Ann', createdAt: '2026-11-30T00:00:00.000Z' };
       keys = [info, ...keys];
@@ -38,7 +39,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const mount = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RawMcp org={org} /></QueryClientProvider>);
+const mount = (all = false) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RawMcp org={org} all={all} /></QueryClientProvider>);
 
 describe('Raw MCP connect', () => {
   it('shows the address and the keys, never a key itself', async () => {
@@ -73,5 +74,16 @@ describe('Raw MCP connect', () => {
     fireEvent.click(await screen.findByTestId('raw-mcp-delete-confirm-k1-yes'));
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.path === '/v1/workspaces/o1/mcp-keys/k1')).toBe(true));
     expect(await screen.findByTestId('raw-mcp-keys-empty')).toBeTruthy();
+  });
+
+  it('lists only the person’s own keys, and every member’s for an admin', async () => {
+    mount();
+    await screen.findByTestId('raw-mcp-key-k1');
+    expect(screen.queryByTestId('raw-mcp-key-k9')).toBeNull();
+    expect(screen.getByTestId('card-raw-mcp').textContent).toContain('A key acts as you');
+    cleanup();
+    mount(true);
+    expect((await screen.findByTestId('raw-mcp-key-k9')).textContent).toContain('by Bob');
+    expect(screen.getByTestId('card-raw-mcp').textContent).toContain("every member's keys");
   });
 });

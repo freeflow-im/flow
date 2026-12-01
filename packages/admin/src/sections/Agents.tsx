@@ -38,7 +38,7 @@ export function Agents({ org }: { org: WorkspaceDTO }) {
 
   return (
     <>
-      <RawMcp org={org} />
+      <RawMcp org={org} all />
       <Models org={org} />
       <TeamAgent org={org} />
       <CreateAgent org={org} initialAccess="shared" />

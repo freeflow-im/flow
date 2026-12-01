@@ -318,7 +318,7 @@ mcpRoutes.delete('/v1/me/agent-connections/:id', async (c) => {
   return (await oauth(c, 'disconnect', user.id, c.req.param('id'))) ? json({ ok: true }) : json({ error: { code: 'not_found', message: 'No such agent.' } }, 404);
 });
 
-// --- Admin › Agents › Raw MCP connect: the organization's static MCP keys (owners and admins; the directory checks) ------
+// --- Static MCP keys: a member's own (Connect an agent), or with ?all=1 every member's for an admin (the directory checks) ---
 
 /** A person signed in to FreeFlow (session, cookie or bearer), never an agent's token: an agent mints no keys. */
 async function personUser(c: C): Promise<UserDTO | null> {
@@ -337,7 +337,7 @@ mcpRoutes.get('/v1/workspaces/:org/mcp-keys', async (c) => {
   const user = await personUser(c);
   if (!user) return json({ error: { code: 'unauthorized', message: 'Not signed in' } }, 401);
   try {
-    return json({ mcpUrl: `${issuerOf(c)}/mcp`, keys: await oauth(c, 'listKeys', user.id, c.req.param('org')) });
+    return json({ mcpUrl: `${issuerOf(c)}/mcp`, keys: await oauth(c, 'listKeys', user.id, c.req.param('org'), c.req.query('all') === '1') });
   } catch (e) {
     return v1Failure(e);
   }

@@ -1,12 +1,11 @@
 # Decision log
 
-## 2026-11-30 — Static MCP keys act as the admin who made them (Taskboard task 67)
+## 2026-11-30 — Static MCP keys act as the member who made them (Taskboard task 67)
 
-- **Decision:** a static MCP key (Admin › Agents › Raw MCP connect) acts as the owner or admin who generated it, with
-  every app scope but not `admin:tools`, and stops working when that person is no longer an active owner or admin. No
-  agent member is made. Proposed by Claude, pending the operator's ruling.
-- **Why:** the ask was a connection that needs no agent registration; a key with no person behind it would need a new
-  kind of caller across every app's permission checks. Only the SHA-256 is stored; the key is shown once.
+- **Ruling (Scott):** every member, not only admins, can make static MCP keys, with their own limited permissions.
+- **Decision:** a key acts as its maker (every app scope, never `admin:tools`), and stops when they leave or are
+  suspended. No agent member is made. Members manage their own keys in Connect an agent; owners and admins see and can
+  revoke every member's keys in Admin › Agents. Only the SHA-256 is stored; the key is shown once.
 
 ## 2026-11-29 — The admin agent Carl is retired; owners' and admins' own agents get the admin tools (Taskboard task 58)
 

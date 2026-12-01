@@ -6,11 +6,13 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { connectPrompt } from '@flow/shared/assistant';
 import { connectionsApi } from '../api';
+import type { WorkspaceDTO } from '@flow/shared';
 import { Button, Card, Confirm, ErrorLine } from '../components/ui';
+import { RawMcp } from './RawMcp';
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function Connect() {
+export function Connect({ org }: { org?: WorkspaceDTO } = {}) {
   const qc = useQueryClient();
   const list = useQuery({ queryKey: ['agent-connections'], queryFn: connectionsApi.list });
   const url = list.data?.mcpUrl ?? `${window.location.origin}/mcp`;
@@ -47,6 +49,7 @@ export function Connect() {
           </div>
         </div>
       </Card>
+      {org && <RawMcp org={org} />}
       <Card title="Your connected agents" intro="Each agent you connected, where it works and when it was last active. Disconnecting ends its access at once; it can connect again." testid="card-connections">
         {list.isError && <ErrorLine error={errorText(list.error)} />}
         {list.isSuccess && list.data.agents.length === 0 && <p className="text-sm text-muted" data-testid="connections-empty">None yet.</p>}

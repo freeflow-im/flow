@@ -1,6 +1,6 @@
-// Raw MCP connect (Admin › Agents): the suite's MCP address and static keys for a client that cannot do OAuth, so nothing
-// has to be registered as an agent first. A key acts as the owner or admin who made it; it is shown once, when it is made,
-// and deleting it ends its access at once.
+// Raw MCP connect: the suite's MCP address and static keys, so a client connects without OAuth and nothing has to be
+// registered as an agent. Any member makes keys in Connect an agent; a key acts as them, with their permissions. In Admin ›
+// Agents (`all`) an owner or admin sees every member's keys and may delete any. A key is shown once, when it is made.
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Trash2 } from 'lucide-react';
@@ -10,10 +10,10 @@ import { Button, Card, Confirm, ErrorLine } from '../components/ui';
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function RawMcp({ org }: { org: WorkspaceDTO }) {
+export function RawMcp({ org, all = false }: { org: WorkspaceDTO; all?: boolean }) {
   const qc = useQueryClient();
-  const queryKey = ['mcp-keys', org.id];
-  const list = useQuery({ queryKey, queryFn: () => mcpKeysApi.list(org.id) });
+  const queryKey = ['mcp-keys', org.id, all];
+  const list = useQuery({ queryKey, queryFn: () => mcpKeysApi.list(org.id, all) });
   const url = list.data?.mcpUrl ?? `${window.location.origin}/mcp`;
   const keys = list.data?.keys ?? [];
   const [name, setName] = useState('');
@@ -48,7 +48,11 @@ export function RawMcp({ org }: { org: WorkspaceDTO }) {
   return (
     <Card
       title="Raw MCP connect"
-      intro="Connect Claude Code, Codex or any MCP client without registering an agent: generate a key, then add this address with the key as “Authorization: Bearer <key>”. A key acts as the admin who generated it, with access to chat, mail, calendar and documents (not the admin tools). Keys are stored hashed and shown only once."
+      intro={
+        all
+          ? "Connect Claude Code, Codex or any MCP client without registering an agent: generate a key, then add this address with the key as “Authorization: Bearer <key>”. Every member can make keys in Connect an agent; each acts as its maker, with their permissions (never the admin tools). Below are every member's keys: delete one to end its access at once."
+          : 'Connect Claude Code, Codex or any MCP client without registering an agent: generate a key, then add this address with the key as “Authorization: Bearer <key>”. A key acts as you, with your permissions. Keys are stored hashed and shown only once; delete one to end its access at once.'
+      }
       testid="card-raw-mcp"
     >
       <div className="flex flex-col gap-3">

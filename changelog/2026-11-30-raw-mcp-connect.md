@@ -1,8 +1,8 @@
-# Raw MCP connect: static MCP keys in Admin › Agents
+# Raw MCP connect: static MCP keys for every member
 
-- `[server]` Static MCP keys: owners and admins make, list and delete them (`/v1/workspaces/:org/mcp-keys`); stored as SHA-256, shown once. `/mcp` takes `Bearer ffk_…`, acting as the admin who made the key, without the admin tools, and only while they still are one.
-- `[web]` Admin › Agents opens with a Raw MCP connect card: the MCP address, Generate key, ready-to-paste Claude Code and Codex CLI commands and the keys, each with a delete icon.
+- `[server]` Static MCP keys (`/v1/workspaces/:org/mcp-keys`): any active member makes, lists and deletes their own; owners and admins list (`?all=1`) and delete anyone's. Stored as SHA-256, shown once. `/mcp` takes `Bearer ffk_…`, acting as the key's maker with their permissions, never the admin tools.
+- `[web]` A Raw MCP connect card (MCP address, Generate key, ready-to-paste Claude Code and Codex CLI commands, keys with a delete icon) in Connect an agent for everyone, and at the top of Admin › Agents listing every member's keys.
 
 ## Feature
 
-- **Connect an MCP client with a key.** Admins can now generate a static key in Admin › Agents and give it, with the MCP address, to any MCP client: no sign-in flow and no agent to register. Each key is shown once and can be deleted at any time.
+- **Connect an MCP client with a key.** Anyone can now generate a personal key under Connect an agent and use it with the MCP address in Claude Code, Codex or any MCP client: no sign-in flow and no agent to register. The key works with your own permissions, is shown once, and can be deleted at any time; admins can see and revoke every member's keys in Admin › Agents.

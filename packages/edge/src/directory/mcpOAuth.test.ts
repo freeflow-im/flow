@@ -349,17 +349,14 @@ describe('MCP OAuth in the directory', () => {
     expect(t.scope).toBe('mail:read mail:write mail:send');
   });
 
-  it('makes static MCP keys for owners and admins only, keeps only their hash, and lets /mcp use one until it is deleted', () => {
-    expect(() => oauth.createKey('u1', 'orgB', 'x')).toThrow(OAuthError); // a member, not an admin
-    expect(() => oauth.listKeys('u2', 'orgA')).toThrow(/owner or admin/);
+  it('lets any member make static MCP keys acting as themselves, keeps only their hash, and lets admins see and delete every one', () => {
+    expect(() => oauth.createKey('u2', 'orgA', 'x')).toThrow(OAuthError); // not in orgA
     const { key, info } = oauth.createKey('u1', 'orgA', '  CI runner  ');
     expect(key.startsWith(MCP_KEY_PREFIX)).toBe(true);
     expect(info).toMatchObject({ name: 'CI runner', hint: key.slice(-4), createdBy: 'u1' });
     const stored = sql.exec('SELECT * FROM mcp_keys').toArray();
     expect(JSON.stringify(stored)).not.toContain(key);
     expect(stored[0]!.hash).toBe(createHash('sha256').update(key).digest('base64url'));
-    expect(oauth.listKeys('u1', 'orgA').map((k) => k.id)).toEqual([info.id]);
-    expect(oauth.listKeys('u2', 'orgC')).toEqual([]);
 
     const who = oauth.authenticate(ISSUER, `Bearer ${key}`);
     if (!who.ok) throw new Error(who.description);
@@ -368,15 +365,26 @@ describe('MCP OAuth in the directory', () => {
     expect(who.caller.scope.split(' ')).not.toContain('admin:tools');
     expect(oauth.listKeys('u1', 'orgA')[0]!.lastUsedAt).toBeTruthy();
 
-    // Demoted, the key stops; promoted again, it works.
-    sql.exec("UPDATE accounts SET role = 'member' WHERE id = 'acc-u1-orgA'");
-    expect(oauth.authenticate(ISSUER, `Bearer ${key}`)).toMatchObject({ ok: false, reason: 'not_an_admin', status: 403 });
-    sql.exec("UPDATE accounts SET role = 'owner' WHERE id = 'acc-u1-orgA'");
-    expect(oauth.authenticate(ISSUER, `Bearer ${key}`).ok).toBe(true);
+    // A plain member (u2 joins orgA as one) makes and sees only their own; it acts as them.
+    sql.exec("INSERT INTO accounts (id, user_id, organization_id, address, display_name, role, created_at) VALUES ('acc-u2-orgA', 'u2', 'orgA', 'u2@orgA.freeflow.im', 'u2', 'member', 0)");
+    const theirs = oauth.createKey('u2', 'orgA', 'laptop');
+    expect(oauth.authenticate(ISSUER, `Bearer ${theirs.key}`)).toMatchObject({ ok: true, caller: { userId: 'u2', accountId: 'acc-u2-orgA' } });
+    expect(oauth.listKeys('u2', 'orgA').map((k) => k.id)).toEqual([theirs.info.id]);
+    expect(() => oauth.listKeys('u2', 'orgA', true)).toThrow(/owner or admin/);
+    expect(oauth.deleteKey('u2', 'orgA', info.id)).toBe(false); // not theirs
+    // The owner sees everyone's and may delete any.
+    expect(oauth.listKeys('u1', 'orgA').map((k) => k.id)).toEqual([info.id]);
+    expect(oauth.listKeys('u1', 'orgA', true).map((k) => k.id).sort()).toEqual([info.id, theirs.info.id].sort());
+    expect(oauth.deleteKey('u1', 'orgA', theirs.info.id)).toBe(true);
+    expect(oauth.authenticate(ISSUER, `Bearer ${theirs.key}`)).toMatchObject({ ok: false, reason: 'unknown_key' });
 
-    expect(oauth.deleteKey('u2', 'orgC', info.id)).toBe(false); // another organization's key
+    // Leaving the organization stops a key.
+    sql.exec("UPDATE accounts SET state = 'removed' WHERE id = 'acc-u1-orgA'");
+    expect(oauth.authenticate(ISSUER, `Bearer ${key}`)).toMatchObject({ ok: false, reason: 'not_a_member' });
+    sql.exec("UPDATE accounts SET state = 'active' WHERE id = 'acc-u1-orgA'");
+
+    expect(oauth.deleteKey('u2', 'orgC', info.id)).toBe(false); // another organization
     expect(oauth.deleteKey('u1', 'orgA', info.id)).toBe(true);
     expect(oauth.authenticate(ISSUER, `Bearer ${key}`)).toMatchObject({ ok: false, reason: 'unknown_key' });
-    expect(oauth.listKeys('u1', 'orgA')).toEqual([]);
   });
 });
