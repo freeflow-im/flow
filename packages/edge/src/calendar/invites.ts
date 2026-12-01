@@ -11,7 +11,7 @@
 //
 // The Calendar object implements the two ports (its calendars and its writes; the Mail object), so invites.test.ts runs
 // all of this against a fake Mail and an in-memory store.
-import { deleteFromEvent, guestsOf, isoOf, itipReply, itipRequest, organizerOf, parseInvitation, parseObject, respondTo, ridText, sequenceOf, storedInvitation, type Attendee, type EventData, type Invitation, type ParsedEvent, type Response, type WriteContext } from './ical';
+import { copyUid, deleteFromEvent, guestsOf, isoOf, itipReply, itipRequest, organizerOf, parseInvitation, parseObject, privateCopy, respondTo, ridText, sequenceOf, storedInvitation, type Attendee, type EventData, type Invitation, type ParsedEvent, type Response, type WriteContext } from './ical';
 import { cancelMail, replyMail, requestMail, whenText, type CalendarMail } from './imip';
 import { InviteBody, InviteRespondBody, badRequest, calendarError, messageOf, notFound, parse } from './rules';
 import { ApiError } from '../errors';
@@ -55,7 +55,11 @@ export interface InviteAnswer {
   action: 'request' | 'cancel' | 'reply';
   event: InviteEvent;
   /** The event (or the occurrence) on one of the person's calendars, as it stands there; null when it is not on one. */
-  onCalendar: { calendarId: string; id: string; eventId: string; myResponse: Response | null; cancelled: boolean } | null;
+  onCalendar: {
+    calendarId: string; id: string; eventId: string; myResponse: Response | null; cancelled: boolean;
+    /** It is the person's private copy (the server refused the invitation itself): no guests on it, the answer kept as its status. */
+    copy?: true;
+  } | null;
   /** A REPLY: who answered, and how. */
   reply?: { name: string | null; email: string; response: Response };
   /** The person organized it (a REPLY to them, or their own invitation). */
@@ -67,8 +71,10 @@ export interface InviteAnswer {
 }
 /** How an answer reached the organizer: the server's own scheduling, an email, nothing to send (no organizer, or the person's own), or an email that failed. */
 export type Replied = ({ replied: 'server' | 'email' | 'none' } | { replied: 'failed'; replyError: string }) & {
-  /** The calendar server refused the event (Google holds an invitation from a new sender until "Add to calendar" in Gmail): not on a calendar; the organizer was emailed. */
+  /** The calendar server refused the invitation (Google holds one from a new sender until "Add to calendar" in Gmail): the organizer was emailed. */
   held?: true;
+  /** With `held`: the event is on the calendar as the person's private copy (ical.ts `privateCopy`). */
+  copied?: true;
 };
 /** A refusal of the event itself (caldav.ts `refused`, a 400), not a conflict, a read-only calendar or a server down. */
 const isRefusal = (err: unknown) => err instanceof ApiError && err.code === 'refused';
@@ -101,6 +107,8 @@ const combine = (a: Notified | null, b: Notified | null): Notified | null => {
 };
 
 interface Loaded { identity: MailIdentity; text: string; inv: Invitation; me: Set<string> }
+/** An event found on one of the person's calendars: the object, the UID it has there, and whether it is their private copy. */
+interface Found { calendar: CalendarRow; obj: ObjectRow; uid: string; copy: boolean }
 
 export class Invites {
   constructor(private readonly cal: InviteCalendars, private readonly mail: InviteMail | null) {}
@@ -124,22 +132,38 @@ export class Invites {
     return { identity, text, inv: parseInvitation(text, { me, zone: 'UTC' }), me };
   }
 
-  /** The person's copy of an event, by UID: a calendar they can write to first. */
-  private find(uid: string): { calendar: CalendarRow; obj: ObjectRow } | null {
+  /**
+   * The person's copy of an event, by the invitation's UID: a calendar they can write to first. The event itself, else
+   * their private copy of it (`copy`, under `copyUid`); `uid` is the UID it has on the calendar.
+   */
+  private find(uid: string): Found | null {
     const cals = this.cal.store.calendars().sort((a, b) => Number(a.role === 'reader') - Number(b.role === 'reader'));
-    for (const c of cals) {
-      const obj = this.cal.store.objectByUid(c.id, uid);
-      if (obj) return { calendar: c, obj };
+    for (const [id, copy] of [[uid, false], [copyUid(uid), true]] as const) {
+      for (const c of cals) {
+        const obj = this.cal.store.objectByUid(c.id, id);
+        if (obj) return { calendar: c, obj, uid: id, copy };
+      }
     }
     return null;
+  }
+
+  /** The private copy taken off the calendar once the event itself is there (the person chose "Add to calendar" in Gmail). */
+  private async dropCopy(uid: string): Promise<void> {
+    const id = copyUid(uid);
+    for (const c of this.cal.store.calendars()) {
+      const obj = c.role === 'reader' ? null : this.cal.store.objectByUid(c.id, id);
+      if (obj) await this.cal.remove(c.id, obj.href, obj.etag).catch(() => {});
+    }
   }
 
   private answer({ inv, me }: Loaded): InviteAnswer {
     const found = this.find(inv.uid);
     let onCalendar: InviteAnswer['onCalendar'] = null;
     if (found) {
-      const f = this.cal.store.find(found.calendar.id, inv.uid, inv.main.rid || null);
-      if (f) onCalendar = { calendarId: found.calendar.id, id: f.event.id, eventId: f.event.eventId, myResponse: f.event.myResponse ?? null, cancelled: f.event.status === 'cancelled' };
+      const f = this.cal.store.find(found.calendar.id, found.uid, inv.main.rid || null);
+      // A private copy has no attendees: its STATUS holds the answer (a declined one is not kept).
+      const myResponse = found.copy ? (f?.event.status === 'tentative' ? 'tentative' : 'accepted') : f?.event.myResponse ?? null;
+      if (f) onCalendar = { calendarId: found.calendar.id, id: f.event.id, eventId: f.event.eventId, myResponse, cancelled: f.event.status === 'cancelled', ...(found.copy ? { copy: true as const } : {}) };
     }
     const organizer = inv.main.data.organizer;
     return {
@@ -157,6 +181,7 @@ export class Invites {
     const loaded = await this.load(parse(InviteBody, body));
     // A REPLY from outside the platform to an event the person organizes on a native calendar: the answer goes on it.
     const { inv, text } = loaded;
+    if (inv.method === 'REQUEST' && this.find(inv.uid)?.copy === false) await this.dropCopy(inv.uid);
     const applied = inv.method === 'REPLY' && inv.replier && this.cal.applyReply ? await this.cal.applyReply(text, inv.replier.email).catch(() => false) : false;
     return { ...this.answer(loaded), ...(applied ? { replyApplied: true as const } : {}) };
   }
@@ -176,8 +201,11 @@ export class Invites {
     const fallback = { email: identity.email, name: identity.displayName };
     const found = this.find(inv.uid);
     let calendarId: string, written: string;
-    if (found && found.calendar.role !== 'reader') ({ calendarId, written } = await this.answerCopy(found, loaded, b.response, now));
-    else {
+    if (found?.copy && found.calendar.role !== 'reader') return this.answerHeld(found.calendar.id, found.obj, loaded, b.response);
+    if (found && found.calendar.role !== 'reader') {
+      await this.dropCopy(inv.uid);
+      ({ calendarId, written } = await this.answerCopy(found, loaded, b.response, now));
+    } else {
       const writable = this.cal.calendars().filter((c) => c.role !== 'reader');
       const target = b.calendarId ? writable.find((c) => c.id === b.calendarId) : (writable.find((c) => c.isDefault) ?? writable[0]);
       if (!target) throw b.calendarId ? badRequest('calendarId: not a calendar you can write to') : badRequest('connect a calendar first');
@@ -189,13 +217,11 @@ export class Invites {
         if (!isRefusal(err)) throw err;
         // Google holds an invitation from a sender the person has not dealt with until "Add to calendar" in Gmail, hidden
         // from CalDAV and the Calendar API alike, and refuses any copy with its UID (tested 2026-11-23). A sync finds it
-        // if it was put on the calendar since; else the organizer is emailed the answer and the event waits on the server.
+        // if it was put on the calendar since; else the organizer is emailed the answer and the event goes on the
+        // calendar as the person's private copy, under another UID.
         await this.cal.sync?.(calendarId).catch(() => {});
         const since = this.find(inv.uid);
-        if (!since || since.calendar.role === 'reader') {
-          const replied = await this.reply(calendarId, identity, written, inv.uid, inv.main.rid, b.response, me, true);
-          return { ...this.answer(loaded), ...replied, held: true };
-        }
+        if (!since || since.copy || since.calendar.role === 'reader') return this.answerHeld(calendarId, null, loaded, b.response);
         ({ calendarId, written } = await this.answerCopy(since, loaded, b.response, now));
       }
     }
@@ -203,8 +229,32 @@ export class Invites {
     return { ...this.answer(loaded), ...replied };
   }
 
+  /**
+   * An answer to an invitation the server holds: the event put on the calendar as the person's private copy (written again
+   * from this message when it is there already, so a newer invitation updates it), or the copy removed for a "no"; the
+   * organizer told by email. A server that refuses the copy too leaves the answer as it was before copies: emailed only.
+   */
+  private async answerHeld(calendarId: string, copy: ObjectRow | null, loaded: Loaded, response: Exclude<Response, 'needs-action'>): Promise<InviteAnswer & Replied> {
+    const { inv, text, identity, me } = loaded;
+    const now = this.cal.now();
+    let copied = false;
+    try {
+      if (response === 'declined') {
+        if (copy) await this.cal.remove(calendarId, copy.href, copy.etag);
+      } else {
+        await this.cal.put(calendarId, copy?.href ?? this.cal.hrefFor(calendarId, copyUid(inv.uid)), privateCopy(text, inv.uid, response, { now }), copy?.etag ?? null);
+        copied = true;
+      }
+    } catch (err) {
+      if (!isRefusal(err)) throw err;
+    }
+    const written = storedInvitation(text, inv.uid, response, { me: [...me], fallback: { email: identity.email, name: identity.displayName }, now });
+    const replied = await this.reply(calendarId, identity, written, inv.uid, inv.main.rid, response, me, true);
+    return { ...this.answer(loaded), ...replied, held: true, ...(copied ? { copied: true as const } : {}) };
+  }
+
   /** The answer written on the person's copy already on a calendar (a newer invitation, by SEQUENCE, replaces it first where the server does not schedule). */
-  private async answerCopy(found: { calendar: CalendarRow; obj: ObjectRow }, { inv, text, identity, me }: Loaded, response: Exclude<Response, 'needs-action'>, now: number): Promise<{ calendarId: string; written: string }> {
+  private async answerCopy(found: Found, { inv, text, identity, me }: Loaded, response: Exclude<Response, 'needs-action'>, now: number): Promise<{ calendarId: string; written: string }> {
     const calendarId = found.calendar.id;
     const base = found.obj.raw;
     const meList = [...me];
@@ -230,9 +280,9 @@ export class Invites {
     const { inv, identity, me } = loaded;
     if (inv.method !== 'CANCEL') throw badRequest('this is not a cancellation');
     const found = this.find(inv.uid);
-    if (!found || found.calendar.role === 'reader' || !this.cal.store.find(found.calendar.id, inv.uid, inv.main.rid || null)) return { ...this.answer(loaded), removed: false };
+    if (!found || found.calendar.role === 'reader' || !this.cal.store.find(found.calendar.id, found.uid, inv.main.rid || null)) return { ...this.answer(loaded), removed: false };
     const { calendar: c, obj } = found;
-    const raw = inv.main.rid ? deleteFromEvent(obj.raw, inv.uid, inv.main.rid, 'this', { me: [...me], organizer: null, displayName: identity.displayName, zone: c.timezone ?? 'UTC', now: this.cal.now() }) : null;
+    const raw = inv.main.rid ? deleteFromEvent(obj.raw, found.uid, inv.main.rid, 'this', { me: [...me], organizer: null, displayName: identity.displayName, zone: c.timezone ?? 'UTC', now: this.cal.now() }) : null;
     if (raw === null) await this.cal.remove(c.id, obj.href, obj.etag);
     else await this.cal.put(c.id, obj.href, raw, obj.etag);
     return { ...this.answer(loaded), removed: true };

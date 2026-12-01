@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { guestsOf, itipReply, itipRequest, newEvent, organizerOf, parseInvitation, parseObject, respondTo, sequenceOf, storedInvitation } from './ical';
+import { copyUid, guestsOf, itipReply, itipRequest, newEvent, organizerOf, parseInvitation, parseObject, privateCopy, respondTo, sequenceOf, storedInvitation } from './ical';
 import { ApiError } from '../errors';
 import type { CalendarMail } from './imip';
 import { Invites, isCalendarPart, type InviteCalendars, type InviteMail } from './invites';
@@ -123,7 +123,7 @@ function memory(): Sql {
 }
 
 /** A person with one calendar on a server that does (Google) or does not (Radicale) schedule, and one mail account. */
-function setup(opts: { schedules?: boolean; parts?: Record<string, string>; mailAddress?: string; failSend?: boolean; refuseNew?: boolean; onSync?: (store: CalendarStore) => void } = {}) {
+function setup(opts: { schedules?: boolean; parts?: Record<string, string>; mailAddress?: string; failSend?: boolean; refuseNew?: boolean; refuseUid?: string; onSync?: (store: CalendarStore) => void } = {}) {
   const sql = memory();
   const store = new CalendarStore(sql);
   store.init();
@@ -138,6 +138,7 @@ function setup(opts: { schedules?: boolean; parts?: Record<string, string>; mail
     calendars: () => store.calendars().map((c) => ({ id: c.id, name: c.name, color: '#3b82f6', isDefault: !!c.is_default, role: c.role })),
     put: async (calendarId, href, raw, etag) => {
       if (opts.refuseNew && etag === null) throw new ApiError(502, 'refused', 'The calendar server refused the change (400)');
+      if (opts.refuseUid && etag === null && new RegExp(`^UID:${opts.refuseUid}\\r?$`, 'm').test(raw)) throw new ApiError(502, 'refused', 'The calendar server refused the change (400)');
       writes.push(`PUT ${href}`); store.putObject(calendarId, href, `"${writes.length}"`, raw, { me, zone: 'UTC' });
     },
     sync: async () => { writes.push('SYNC'); opts.onSync?.(store); },
@@ -212,6 +213,61 @@ describe('the invite routes', () => {
     expect(sent[0]!.mail.ics.replace(/\r\n /g, '')).toMatch(/PARTSTAT=ACCEPTED[^\r\n]*mailto:scott@example\.com/i);
     // Outlook's zone name ("Pacific Standard Time") is not an IANA one: the subject falls back instead of failing the email.
     expect(sent[0]!.mail.subject).toMatch(/^Accepted: /);
+  });
+
+  it('an invitation Google holds goes on the calendar as a private copy: another UID, no guests, the answer as its status', async () => {
+    const { invites, store, sent, writes } = setup({ schedules: true, refuseUid: GOOGLE_UID, parts: { 'INBOX/1/0': fixture('invite-google-request.ics'), 'INBOX/2/0': fixture('invite-google-cancel.ics') } });
+    const href = `https://dav.example.com/cal/${encodeURIComponent(copyUid(GOOGLE_UID))}.ics`;
+    const a = await invites.respond(body(1, { response: 'accepted' }));
+    expect(a).toMatchObject({ held: true, copied: true, replied: 'email', onCalendar: { calendarId: 'cal', myResponse: 'accepted', copy: true, cancelled: false } });
+    expect(writes).toEqual(['SYNC', `PUT ${href}`]);
+    expect(store.objectByUid('cal', GOOGLE_UID)).toBeNull();
+    const raw = store.objectByUid('cal', copyUid(GOOGLE_UID))!.raw.replace(/\r\n /g, '');
+    expect(raw).not.toMatch(/^(METHOD|ORGANIZER|ATTENDEE)/m);
+    expect(raw).toMatch(/^STATUS:CONFIRMED\r$/m);
+    expect(raw).toMatch(/^SUMMARY:Planning\r$/m);
+    expect(raw).toMatch(/^DESCRIPTION:.*Organizer: Ann Lee <ann@gmail\.com>\\nGuests: .*scott@example\.com/m);
+    expect(raw).toContain(`X-FLOW-COPY-OF:${GOOGLE_UID}`);
+    // The organizer is told by email, with the invitation's own UID.
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.mail.ics).toContain(`UID:${GOOGLE_UID}`);
+    expect(sent[0]!.mail.ics.replace(/\r\n /g, '')).toMatch(/PARTSTAT=ACCEPTED[^\r\n]*mailto:scott@example\.com/i);
+    // The card finds the copy; "maybe" rewrites it in place; the cancellation finds it too; "no" takes it off.
+    expect((await invites.read(body(1))).onCalendar).toMatchObject({ myResponse: 'accepted', copy: true });
+    const maybe = await invites.respond(body(1, { response: 'tentative' }));
+    expect(maybe).toMatchObject({ held: true, copied: true, onCalendar: { myResponse: 'tentative', copy: true } });
+    expect(writes).toEqual(['SYNC', `PUT ${href}`, `PUT ${href}`]);
+    expect((await invites.read(body(2))).onCalendar).toMatchObject({ copy: true });
+    const no = await invites.respond(body(1, { response: 'declined' }));
+    expect(no).toMatchObject({ held: true, replied: 'email', onCalendar: null });
+    expect(no).not.toHaveProperty('copied');
+    expect(writes.at(-1)).toBe(`DELETE ${href}`);
+    expect(sent.at(-1)!.mail.subject).toMatch(/^Declined: Planning/);
+  });
+
+  it('a cancellation removes a private copy; the event itself arriving (Add to calendar in Gmail) replaces it', async () => {
+    const theirs = fixture('invite-google-request.ics').replace('METHOD:REQUEST\r\n', '');
+    const { invites, store, sent } = setup({ schedules: true, refuseUid: GOOGLE_UID, parts: { 'INBOX/1/0': fixture('invite-google-request.ics'), 'INBOX/2/0': fixture('invite-google-cancel.ics') } });
+    await invites.respond(body(1, { response: 'accepted' }));
+    expect(await invites.cancel(body(2))).toMatchObject({ removed: true, onCalendar: null });
+    expect(store.objectByUid('cal', copyUid(GOOGLE_UID))).toBeNull();
+    await invites.respond(body(1, { response: 'accepted' }));
+    expect(store.objectByUid('cal', copyUid(GOOGLE_UID))).not.toBeNull();
+    store.putObject('cal', 'https://dav.example.com/cal/google.ics', '"g"', theirs, { me: ME, zone: 'UTC' });
+    const a = await invites.read(body(1));
+    expect(a.onCalendar).toMatchObject({ myResponse: 'needs-action' });
+    expect(a.onCalendar).not.toHaveProperty('copy');
+    expect(store.objectByUid('cal', copyUid(GOOGLE_UID))).toBeNull();
+    const mails = sent.length;
+    expect(await invites.respond(body(1, { response: 'accepted' }))).toMatchObject({ replied: 'server', onCalendar: { myResponse: 'accepted' } });
+    expect(sent).toHaveLength(mails);
+  });
+
+  it('a private copy of a series keeps its rule', () => {
+    const raw = privateCopy(fixture('invite-outlook-request.ics'), OUTLOOK_UID, 'tentative', { now: NOW });
+    expect(raw).toMatch(/^RRULE:/m);
+    expect(raw).toMatch(/^STATUS:TENTATIVE\r$/m);
+    expect(parseObject(raw, { me: ME, zone: 'UTC' }).every((r) => r.uid === copyUid(OUTLOOK_UID))).toBe(true);
   });
 
   it('a 400 for a new invitation that a sync then finds on the calendar answers that copy, the server telling the organizer', async () => {

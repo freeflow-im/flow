@@ -873,6 +873,53 @@ export function storedInvitation(raw: string, uid: string, response: Response, c
   return vcal.toString();
 }
 
+/** A short, stable hash of a string (cyrb53), as hex: for a UID made from another. */
+function hashHex(s: string, seed: number): string {
+  let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
+}
+
+/** The UID of the person's private copy of an invitation (`privateCopy`): always the same for one invitation, so the copy is found by it. */
+export const copyUid = (uid: string) => `flow-copy-${hashHex(uid, 1)}${hashHex(uid, 2)}@freeflow.im`;
+
+/**
+ * An invitation as the person's own event, for a calendar whose server refuses the invitation itself (Google holds one
+ * from a sender the person has not dealt with, and refuses anything with its UID): its UID's VEVENTs under `copyUid`, with
+ * no ORGANIZER and no ATTENDEE (so the server invites nobody and takes it as the person's event), the organizer and the
+ * guests named at the end of the description instead, and the answer as its STATUS (TENTATIVE for maybe).
+ */
+export function privateCopy(raw: string, uid: string, response: 'accepted' | 'tentative', ctx: { now: number }): string {
+  const vcal = parseCalendar(raw);
+  vcal.removeAllProperties('method');
+  for (const e of vcal.getAllSubcomponents('vevent')) if (e.getFirstPropertyValue('uid') !== uid) vcal.removeSubcomponent(e);
+  const id = copyUid(uid);
+  const who = (p: Property) => {
+    const email = mailto(p.getFirstValue());
+    const cn = p.getFirstParameter('cn');
+    return cn && String(cn).toLowerCase() !== email ? `${String(cn)} <${email}>` : email;
+  };
+  for (const ev of vevents(vcal, uid)) {
+    const organizer = ev.getFirstProperty('organizer');
+    const guests = ev.getAllProperties('attendee');
+    const note = [organizer ? `Organizer: ${who(organizer)}` : '', guests.length ? `Guests: ${guests.map(who).join(', ')}` : ''].filter(Boolean).join('\n');
+    const description = [text(ev, 'description') ?? '', note].filter(Boolean).join('\n\n');
+    for (const name of ['uid', 'organizer', 'attendee', 'status', 'description', 'x-flow-copy-of', 'dtstamp']) ev.removeAllProperties(name);
+    ev.addPropertyWithValue('uid', id);
+    ev.addPropertyWithValue('status', response === 'tentative' ? 'TENTATIVE' : 'CONFIRMED');
+    if (description) ev.addPropertyWithValue('description', description);
+    ev.addPropertyWithValue('x-flow-copy-of', uid);
+    ev.addPropertyWithValue('dtstamp', icalUtc(ctx.now));
+  }
+  return vcal.toString();
+}
+
 /** A copy of a calendar's properties for a message (VERSION, PRODID and the METHOD), with the object's VTIMEZONEs. */
 function itipCalendar(from: Component, method: ItipMethod): Component {
   const out = new ICAL.Component('vcalendar');

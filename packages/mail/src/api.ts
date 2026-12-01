@@ -335,7 +335,7 @@ export interface InviteAnswer {
   action: 'request' | 'cancel' | 'reply';
   event: InviteEvent;
   /** On one of the person's calendars already (Google and iCloud put invitations there before the mail is read). */
-  onCalendar: { calendarId: string; id: string; eventId: string; myResponse: InviteResponse | null; cancelled: boolean } | null;
+  onCalendar: { calendarId: string; id: string; eventId: string; myResponse: InviteResponse | null; cancelled: boolean; /** The person's private copy (their calendar refused the invitation itself). */ copy?: true } | null;
   /** A reply to the person's own event: who answered, and what. */
   reply?: { name: string | null; email: string; response: InviteResponse };
   organizerIsMe: boolean;
@@ -346,6 +346,8 @@ export interface InviteAnswer {
 export type Replied = ({ replied: 'server' | 'email' | 'none' } | { replied: 'failed'; replyError: string }) & {
   /** The calendar server would not take the event (Google holds an invitation from a new sender until "Add to calendar" in Gmail). */
   held?: true;
+  /** With `held`: the event is on the calendar as the person's private copy. */
+  copied?: true;
 };
 /** A message's invitation part, as the Calendar API names it. */
 export interface InviteRef { account: string; folder: string; uid: number; part: number }
