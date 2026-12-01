@@ -1,7 +1,7 @@
 // The join chime (lib/chime.ts): a low chord, each note faded in and out, and the audio closed after; a browser that
 // refuses audio leaves no error behind.
 import { describe, expect, it, vi } from 'vitest';
-import { CHIME_NOTES, playJoinChime } from './chime';
+import { CHIME_NOTES, PEER_JOIN_NOTES, playJoinChime, playPeerJoinSound } from './chime';
 
 function fakeCtx() {
   const started: number[] = [], freqs: number[] = [];
@@ -40,5 +40,25 @@ describe('playJoinChime', () => {
     ctx.resume = vi.fn(async () => { throw new Error('not allowed'); });
     await expect(playJoinChime(() => ctx as never)).resolves.toBeUndefined();
     expect(ctx.close).toHaveBeenCalled();
+  });
+});
+
+describe('playPeerJoinSound', () => {
+  it('is softer and shorter than the join chord', async () => {
+    vi.useFakeTimers();
+    const { ctx, freqs } = fakeCtx();
+    await playPeerJoinSound(() => ctx as never);
+    expect(freqs).toEqual(PEER_JOIN_NOTES.map((n) => n.freq));
+    const loudest = (ns: readonly { volume: number }[]) => Math.max(...ns.map((n) => n.volume));
+    const length = (ns: readonly { at: number; length: number }[]) => Math.max(...ns.map((n) => n.at + n.length));
+    expect(loudest(PEER_JOIN_NOTES)).toBeLessThan(loudest(CHIME_NOTES));
+    expect(length(PEER_JOIN_NOTES)).toBeLessThan(length(CHIME_NOTES));
+    vi.advanceTimersByTime(1000);
+    expect(ctx.close).toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('throws nothing when the browser refuses audio', async () => {
+    await expect(playPeerJoinSound(() => { throw new Error('no audio'); })).resolves.toBeUndefined();
   });
 });
