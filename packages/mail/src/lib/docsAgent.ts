@@ -7,3 +7,6 @@ export { toolLabel } from '../../../docs/client/src/agent/describe';
 export { ChatMarkdown, picturesOf, ToolPictures } from '../../../docs/client/src/agent/ChatMarkdown';
 // The web tools (prototype): the FreeFlow browser extension in this browser runs them.
 export { browserExtensionPresent, checkBrowserExtension, isWebTool, runWebTool, webPicturesNote } from '../../../docs/client/src/agent/browserBridge';
+// Images pasted, dropped or picked into the panel: prepared and kept as Docs' panel does (task #68).
+export { useImageAttachments } from '../../../docs/client/src/agent/useImageAttachments';
+export { IMAGE_MEDIA_TYPES } from '../../../docs/shared/agent/protocol';

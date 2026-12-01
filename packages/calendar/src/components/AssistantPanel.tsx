@@ -2,11 +2,11 @@
 // anchored, a panel on the right as Mail's is (beside the calendar; over it on narrow screens). The chat's replies and tool labels are Docs' own (lib/docsAgent.ts); an event the assistant made or changed has "Open event",
 // links to events in Calendar open their card here, and a delete the assistant asks for waits for Delete or Keep.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AlertCircle, CalendarDays, Check, Loader2, Sparkles } from 'lucide-react';
+import { AlertCircle, CalendarDays, Check, Loader2, ImagePlus, Sparkles, X } from 'lucide-react';
 import { AssistantDockControls, ChatHistoryNav, orgChatHistory, useAssistantDock, useAssistantModel, useIdleMinimize, useModelTooltip } from '@flow/suite-bar/assistant-dock';
 import { useSuggestedPrompts } from '@flow/suite-bar';
 import { eventOfLink, madeEventOf } from '../lib/assistant';
-import { ChatMarkdown, toolLabel, ToolPictures, CALENDAR_CHAT, type ChatItem } from '../lib/docsAgent';
+import { ChatMarkdown, IMAGE_MEDIA_TYPES, toolLabel, ToolPictures, CALENDAR_CHAT, type ChatItem, useImageAttachments } from '../lib/docsAgent';
 import { cn } from '../lib/utils';
 import { Button } from './ui/button';
 import type { useCalendarAssistant } from '../hooks/assistant';
@@ -38,10 +38,13 @@ export function AssistantPanel({ chat, organizationId, assistantName, onEvent, o
   const name = assistantName?.trim() || 'Assistant';
   const modelTip = useModelTooltip(useAssistantModel(organizationId));
   const listRef = useRef<HTMLDivElement>(null);
+  // Images for the next message: pasted (⌘V), dropped or picked (task #68).
+  const images = useImageAttachments();
+  const pickerRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const docked = useAssistantDock().placement === 'docked';
   // Floating and idle (no new text from either side), the panel minimizes to the pill; not while a turn runs or a question waits.
-  useIdleMinimize([chat.items, draft], chat.running || !!chat.question);
+  useIdleMinimize([chat.items, draft, images.attachments], chat.running || !!chat.question);
 
   useEffect(() => inputRef.current?.focus(), []);
   useLayoutEffect(() => {
@@ -56,16 +59,18 @@ export function AssistantPanel({ chat, organizationId, assistantName, onEvent, o
   }, [draft]);
 
   const submit = (text: string) => {
-    if (!text.trim() || chat.running) return;
-    chat.send(text);
+    if ((!text.trim() && !images.attachments.length) || chat.running) return;
+    chat.send(text, images.attachments.map(({ mediaType, data }) => ({ mediaType, data })));
     setDraft('');
+    images.clear();
   };
   const last = chat.items[chat.items.length - 1];
   const thinking = chat.running && last?.kind !== 'assistant' && !chat.question;
 
   return (
-    <aside aria-label="Assistant" data-testid="calendar-assistant" style={docked && !overlay ? { width } : undefined}
-      className={cn('flex min-h-0 flex-col bg-white', !docked ? 'relative' : overlay ? 'absolute inset-0 z-30 shadow-xl' : 'relative shrink-0 border-l border-hairline')}>
+    <aside aria-label="Assistant" data-testid="calendar-assistant"
+      {...images.dropProps} style={docked && !overlay ? { width } : undefined}
+      className={cn('flex min-h-0 flex-col bg-white', images.dragging && 'ring-2 ring-inset ring-primary', !docked ? 'relative' : overlay ? 'absolute inset-0 z-30 shadow-xl' : 'relative shrink-0 border-l border-hairline')}>
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-hairline px-4">
         <Sparkles className="size-4 text-primary" />
         <span tabIndex={0} className="min-w-0 truncate text-[16px] font-semibold outline-none" data-testid="calendar-assistant-name" {...modelTip.trigger}>{name}</span>
@@ -95,7 +100,7 @@ export function AssistantPanel({ chat, organizationId, assistantName, onEvent, o
         )}
         {chat.items.map((it, i) =>
           it.kind === 'user' ? (
-            <div key={i} className="max-w-[85%] self-end whitespace-pre-wrap rounded-2xl bg-primary-tint px-3 py-2 text-ink">{it.text}</div>
+            <div key={i} className="max-w-[85%] self-end whitespace-pre-wrap rounded-2xl bg-primary-tint px-3 py-2 text-ink"><UserImages images={it.images} />{it.text}</div>
           ) : it.kind === 'assistant' ? (
             <div key={i} className="text-ink"><ChatMarkdown text={it.text.trim()} /></div>
           ) : (
@@ -115,15 +120,45 @@ export function AssistantPanel({ chat, organizationId, assistantName, onEvent, o
         {chat.error && <div className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-danger">{chat.error}</div>}
       </div>
 
+      {(images.attachments.length > 0 || images.error) && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-hairline px-3 pt-3" data-testid="calendar-assistant-attachments">
+          {images.attachments.map((img, i) => (
+            <span key={i} className="relative">
+              <img src={img.dataUrl} alt={`Attached image ${i + 1}`} className="size-14 rounded-md border border-border object-cover" />
+              <button type="button" aria-label="Remove image" title="Remove" onClick={() => images.remove(i)} className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-ink text-white">
+                <X className="size-3" />
+              </button>
+            </span>
+          ))}
+          {images.error && <span className="text-[13px] text-danger">{images.error}</span>}
+        </div>
+      )}
       <form className="flex shrink-0 items-end gap-2 border-t border-hairline p-3" onSubmit={(e) => { e.preventDefault(); submit(draft); }}>
+        <input
+          ref={pickerRef}
+          type="file"
+          accept={[...IMAGE_MEDIA_TYPES].join(',')}
+          multiple
+          hidden
+          data-testid="calendar-assistant-file"
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            void images.attach(files);
+          }}
+        />
+        <Button type="button" variant="ghost" size="icon" className="size-9 shrink-0 text-muted" onClick={() => pickerRef.current?.click()} disabled={chat.running || images.full} title="Attach an image (or paste a screenshot)" aria-label="Attach an image">
+          <ImagePlus className="size-4" />
+        </Button>
         <textarea ref={inputRef} rows={1} value={draft} aria-label="Message the assistant" placeholder={onEvent ? 'Ask about this event…' : 'Ask about your calendar…'}
           className="min-h-9 flex-1 resize-none rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary"
           onChange={(e) => setDraft(e.target.value)}
+          onPaste={images.onPaste}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(draft); }
             if (e.key === 'Escape') onClose();
           }} />
-        {chat.running ? <Button type="button" variant="outline" onClick={chat.stop}>Stop</Button> : <Button type="submit" disabled={!draft.trim()}>Send</Button>}
+        {chat.running ? <Button type="button" variant="outline" onClick={chat.stop}>Stop</Button> : <Button type="submit" disabled={!draft.trim() && !images.attachments.length}>Send</Button>}
       </form>
     </aside>
   );
@@ -145,6 +180,20 @@ function ToolRow({ item, onOpenEvent }: { item: ToolItem; onOpenEvent(id: string
           <CalendarDays className="size-3.5" /> Open event
         </Button>
       )}
+    </div>
+  );
+}
+
+/** The images a message of the person's carried, above its text; each opens full size. */
+function UserImages({ images }: { images?: string[] | undefined }) {
+  if (!images?.length) return null;
+  return (
+    <div className="mb-1.5 flex flex-wrap justify-end gap-1.5">
+      {images.map((src, j) => (
+        <a key={j} href={src} target="_blank" rel="noreferrer" title="Open the image">
+          <img src={src} alt={`Attached image ${j + 1}`} className="max-h-32 max-w-full rounded-md object-contain" />
+        </a>
+      ))}
     </div>
   );
 }

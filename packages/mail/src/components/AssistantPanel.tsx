@@ -2,11 +2,11 @@
 // anchored, a panel on the right as Docs' is (beside the list and the message; over them on narrow screens). The chat's replies and tool labels are Docs' own (lib/docsAgent.ts); a draft the assistant made has
 // "Open draft", which opens it in Compose, and links to messages in Mail open them here rather than in a new tab.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Check, ExternalLink, Loader2, Pencil, Sparkles } from 'lucide-react';
+import { AlertCircle, Check, ExternalLink, Loader2, Pencil, ImagePlus, Sparkles, X } from 'lucide-react';
 import { AssistantDockControls, ChatHistoryNav, orgChatHistory, useAssistantDock, useAssistantModel, useIdleMinimize, useModelTooltip } from '@flow/suite-bar/assistant-dock';
 import { useSuggestedPrompts } from '@flow/suite-bar';
 import { draftOf, refOfLink, savedFileOf, type MessageRef } from '../lib/assistant';
-import { ChatMarkdown, picturesOf, toolLabel, ToolPictures, MAIL_CHAT, type ChatItem } from '../lib/docsAgent';
+import { ChatMarkdown, IMAGE_MEDIA_TYPES, picturesOf, toolLabel, ToolPictures, MAIL_CHAT, type ChatItem, useImageAttachments } from '../lib/docsAgent';
 import { cn } from '../lib/utils';
 import { Button } from './ui/button';
 import type { useMailAssistant } from '../hooks/assistant';
@@ -46,10 +46,13 @@ export function AssistantPanel({ chat, organizationId, assistantName, onMessage,
     setDraftState(text);
   };
   const listRef = useRef<HTMLDivElement>(null);
+  // Images for the next message: pasted (⌘V), dropped or picked (task #68).
+  const images = useImageAttachments();
+  const pickerRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const docked = useAssistantDock().placement === 'docked';
   // Floating and idle (no new text from either side), the panel minimizes to the pill; not while a turn runs.
-  useIdleMinimize([chat.items, draft], chat.running);
+  useIdleMinimize([chat.items, draft, images.attachments], chat.running);
 
   useEffect(() => inputRef.current?.focus(), []);
   // The newest message stays in view while the reply streams in.
@@ -66,9 +69,10 @@ export function AssistantPanel({ chat, organizationId, assistantName, onMessage,
   }, [draft]);
 
   const submit = (text: string) => {
-    if (!text.trim() || chat.running) return;
-    chat.send(text);
+    if ((!text.trim() && !images.attachments.length) || chat.running) return;
+    chat.send(text, images.attachments.map(({ mediaType, data }) => ({ mediaType, data })));
     setDraft('');
+    images.clear();
   };
   const last = chat.items[chat.items.length - 1];
   const thinking = chat.running && last?.kind !== 'assistant';
@@ -78,8 +82,9 @@ export function AssistantPanel({ chat, organizationId, assistantName, onMessage,
     <aside
       aria-label="Assistant"
       data-testid="mail-assistant"
+      {...images.dropProps}
       style={docked && !overlay && !inSidePanel ? { width } : undefined}
-      className={cn('flex min-h-0 flex-col bg-white', inSidePanel ? 'relative h-full' : !docked ? 'relative' : overlay ? 'absolute inset-0 z-30 shadow-xl' : 'relative shrink-0 border-l border-hairline')}
+      className={cn('flex min-h-0 flex-col bg-white', images.dragging && 'ring-2 ring-inset ring-primary', inSidePanel ? 'relative h-full' : !docked ? 'relative' : overlay ? 'absolute inset-0 z-30 shadow-xl' : 'relative shrink-0 border-l border-hairline')}
     >
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-hairline px-4">
         <Sparkles className="size-4 text-primary" />
@@ -120,6 +125,7 @@ export function AssistantPanel({ chat, organizationId, assistantName, onMessage,
         {chat.items.map((it, i) =>
           it.kind === 'user' ? (
             <div key={i} className="max-w-[85%] self-end whitespace-pre-wrap rounded-2xl bg-primary-tint px-3 py-2 text-ink">
+              <UserImages images={it.images} />
               {it.text}
             </div>
           ) : it.kind === 'assistant' ? (
@@ -138,6 +144,19 @@ export function AssistantPanel({ chat, organizationId, assistantName, onMessage,
         {chat.error && <div className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-danger">{chat.error}</div>}
       </div>
 
+      {(images.attachments.length > 0 || images.error) && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-hairline px-3 pt-3" data-testid="mail-assistant-attachments">
+          {images.attachments.map((img, i) => (
+            <span key={i} className="relative">
+              <img src={img.dataUrl} alt={`Attached image ${i + 1}`} className="size-14 rounded-md border border-border object-cover" />
+              <button type="button" aria-label="Remove image" title="Remove" onClick={() => images.remove(i)} className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-ink text-white">
+                <X className="size-3" />
+              </button>
+            </span>
+          ))}
+          {images.error && <span className="text-[13px] text-danger">{images.error}</span>}
+        </div>
+      )}
       <form
         className="flex shrink-0 items-end gap-2 border-t border-hairline p-3"
         onSubmit={(e) => {
@@ -145,6 +164,22 @@ export function AssistantPanel({ chat, organizationId, assistantName, onMessage,
           submit(draft);
         }}
       >
+        <input
+          ref={pickerRef}
+          type="file"
+          accept={[...IMAGE_MEDIA_TYPES].join(',')}
+          multiple
+          hidden
+          data-testid="mail-assistant-file"
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            void images.attach(files);
+          }}
+        />
+        <Button type="button" variant="ghost" size="icon" className="size-9 shrink-0 text-muted" onClick={() => pickerRef.current?.click()} disabled={chat.running || images.full} title="Attach an image (or paste a screenshot)" aria-label="Attach an image">
+          <ImagePlus className="size-4" />
+        </Button>
         <textarea
           ref={inputRef}
           rows={1}
@@ -153,6 +188,7 @@ export function AssistantPanel({ chat, organizationId, assistantName, onMessage,
           placeholder={onMessage ? 'Ask about this email…' : 'Ask about your mail…'}
           className="min-h-9 flex-1 resize-none rounded-lg border border-border px-3 py-2 text-sm outline-none focus:border-primary"
           onChange={(e) => setDraft(e.target.value)}
+          onPaste={images.onPaste}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -166,7 +202,7 @@ export function AssistantPanel({ chat, organizationId, assistantName, onMessage,
             Stop
           </Button>
         ) : (
-          <Button type="submit" disabled={!draft.trim()}>
+          <Button type="submit" disabled={!draft.trim() && !images.attachments.length}>
             Send
           </Button>
         )}
@@ -199,6 +235,20 @@ function ToolRow({ item, onOpenDraft }: { item: ToolItem; onOpenDraft(ref: Messa
           </a>
         </Button>
       )}
+    </div>
+  );
+}
+
+/** The images a message of the person's carried, above its text; each opens full size. */
+function UserImages({ images }: { images?: string[] | undefined }) {
+  if (!images?.length) return null;
+  return (
+    <div className="mb-1.5 flex flex-wrap justify-end gap-1.5">
+      {images.map((src, j) => (
+        <a key={j} href={src} target="_blank" rel="noreferrer" title="Open the image">
+          <img src={src} alt={`Attached image ${j + 1}`} className="max-h-32 max-w-full rounded-md object-contain" />
+        </a>
+      ))}
     </div>
   );
 }

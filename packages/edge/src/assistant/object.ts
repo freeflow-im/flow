@@ -42,7 +42,7 @@ import type { AppToolOffer } from '@flow/docs/shared/agent/protocol.ts';
 import { modelEntryLabel, type AssistantSettings, type ModelEntryInput, type OrgModelsDTO } from '@flow/shared/assistant';
 import { isFileId } from '@flow/docs/server/ids.ts';
 import { scopeOf, type ScopeArg } from '@flow/docs/server/scope.ts';
-import { chatScope, HOME_CHAT, isChatScope, type AgentContext, type AgentDefinition, type AgentEvent, type AgentTurnRequest, type AssistantSettingsUpdate, type ClientToolCall, type ClientToolResult } from '@flow/docs/shared/agent/protocol.ts';
+import { chatScope, HOME_CHAT, isChatScope, type AgentContext, type AgentDefinition, type AgentEvent, type AgentImage, type AgentTurnRequest, type AssistantSettingsUpdate, type ClientToolCall, type ClientToolResult } from '@flow/docs/shared/agent/protocol.ts';
 import { ASSISTANT_CHAT_TOOLS } from './chatTools.ts';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { McpRequestCaller } from '../docs/mcp.ts';
@@ -736,11 +736,12 @@ export class Assistant extends DurableObject<AssistantEnv> {
    * memory of one exchange stays with it, and the answer posted in Chat as the assistant itself. `audience`: whether
    * others read that conversation (a mention in a channel) or only the two of them do.
    */
-  async chatTurn(p: { organizationId: string; runtime: HostedRuntimeDTO; channelId: string; threadRootId: string | null; messageId: string; prompt: string; audience?: 'private' | 'shared' }): Promise<void> {
+  async chatTurn(p: { organizationId: string; runtime: HostedRuntimeDTO; channelId: string; threadRootId: string | null; messageId: string; prompt: string; audience?: 'private' | 'shared'; images?: AgentImage[] }): Promise<void> {
     this.learnName(p.runtime.agentName);
     await this.learnAgentAccount(p.runtime.agentAccountId, p.runtime.mode);
     const run: ChatRun = { organizationId: p.organizationId, runtime: p.runtime, channelId: p.channelId, threadRootId: p.threadRootId, audience: p.audience ?? (p.threadRootId ? 'shared' : 'private') };
-    await this.runChat(run, p.messageId, { message: p.prompt });
+    // The pictures pasted into the message come as images (task #68), as they do from a panel.
+    await this.runChat(run, p.messageId, { message: p.prompt, ...(p.images?.length ? { images: p.images } : {}) });
   }
 
   /**
@@ -748,7 +749,7 @@ export class Assistant extends DurableObject<AssistantEnv> {
    * own grants and channels, asked by the member (`invokedBy`), in a conversation of that member's in that channel, with
    * every tool it may use (runHeadless; its Chat tools reach what the agent itself can), and the answer is posted as the agent.
    */
-  async sharedChatTurn(p: { organizationId: string; runtime: HostedRuntimeDTO; askerUserId: string; askerAccountId: string; channelId: string; threadRootId: string | null; messageId: string; prompt: string; audience: 'private' | 'shared' }): Promise<void> {
+  async sharedChatTurn(p: { organizationId: string; runtime: HostedRuntimeDTO; askerUserId: string; askerAccountId: string; channelId: string; threadRootId: string | null; messageId: string; prompt: string; audience: 'private' | 'shared'; images?: AgentImage[] }): Promise<void> {
     const { runtime, organizationId } = p;
     if (runtime.mode !== 'shared') return;
     this.learnName(runtime.agentName);
@@ -770,7 +771,7 @@ export class Assistant extends DurableObject<AssistantEnv> {
       const { text } = await this.runHeadless({
         organizationId, runtime, conversation, who, timezone: user.timezone,
         context: { page: 'chat', channelId: p.channelId, threadRootId: p.threadRootId, audience: p.audience, headless: true },
-        first: { message: p.prompt }, stamp: { invokedBy: p.askerAccountId },
+        first: { message: p.prompt, ...(p.images?.length ? { images: p.images } : {}) }, stamp: { invokedBy: p.askerAccountId },
       });
       clearInterval(stopTyping);
       if (text) await org?.postAsSharedAgent({ agentUserId: runtime.agentId, channelId: p.channelId, threadRootId: p.threadRootId, body: text, clientMsgId: `shared-agent:${p.messageId}`, invokedBy: p.askerAccountId });
@@ -821,7 +822,7 @@ export class Assistant extends DurableObject<AssistantEnv> {
    * One run of a Chat conversation's turn (runHeadless, with the sponsor's access): the text the turn wrote is posted as
    * the assistant where it was asked. Its send_message posts go out at once (operator ruling 2026-11-17, R-C).
    */
-  private async runChat(run: ChatRun, jobKey: string, first: Pick<AgentTurnRequest, 'message' | 'toolResults'>): Promise<void> {
+  private async runChat(run: ChatRun, jobKey: string, first: Pick<AgentTurnRequest, 'message' | 'toolResults' | 'images'>): Promise<void> {
     await this.useOrgModel(run.organizationId);
     const { runtime, organizationId } = run;
     if (runtime.mode !== 'personal' || !runtime.sponsorId || !runtime.sponsorAccountId) return;
@@ -1649,7 +1650,7 @@ interface HeadlessTurn {
   timezone?: string;
   /** The page the turn has (`home` or `chat`), always `headless`. */
   context: AgentContext;
-  first: Pick<AgentTurnRequest, 'message' | 'toolResults'>;
+  first: Pick<AgentTurnRequest, 'message' | 'toolResults' | 'images'>;
   /** What a send_message post carries: a wake job's depth and cause (loop safety, platform.md §5.2), who asked a shared agent. */
   stamp?: { depth?: number; causedBy?: string; invokedBy?: string };
 }

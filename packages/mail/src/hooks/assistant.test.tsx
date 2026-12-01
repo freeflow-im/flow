@@ -79,4 +79,22 @@ describe('Mail’s assistant chat', () => {
     });
     expect(chat.error).toMatch(/interrupted/);
   });
+
+  it('sends pasted images with the turn, and shows them in the person’s message (task #68)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+        return url.startsWith('/api/agent?') ? Response.json({ items: [], title: null }) : sse([{ type: 'text', text: 'A phone list.' }, { type: 'done' }]);
+      }),
+    );
+    await act(async () => root.render(createElement(Harness, { org: null, context: () => ctx, show: () => true, reply: async () => ({ shown: 'inline' as const }), onMailChanged: () => {} })));
+    await act(async () => {
+      chat.send('', [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }]);
+      await vi.waitFor(() => expect(chat.running).toBe(false));
+    });
+    const turn = calls.find((c) => c.url.startsWith('/api/agent/turn'))!.body as AgentTurnRequest;
+    expect(turn.images).toEqual([{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }]);
+    expect(chat.items[0]).toEqual({ kind: 'user', text: '', images: ['data:image/png;base64,iVBORw0KGgo='] });
+  });
 });

@@ -850,6 +850,22 @@ describe('a person’s assistant in Chat posts elsewhere at once, with no approv
     expect(e.posted.at(-1)!.body).toBe('Outcome: Posted in #general, after joining it.');
   });
 
+  it('sees the pictures pasted into the asking message as images (task #68)', async () => {
+    const e = env();
+    const a = assistant('acct-1', e.env);
+    let blocks: Block[] = [];
+    a.script = async (params, { onText }) => {
+      blocks = lastUser(params);
+      onText('Leasing: +1 415 701 8439');
+      return message([{ type: 'text', text: 'Leasing: +1 415 701 8439' }], 'end_turn') as never;
+    };
+    const png = Buffer.from('fake-png-bytes').toString('base64');
+    await a.chatTurn({ organizationId: 'org-1', runtime, channelId: DM, threadRootId: null, messageId: 'msg-img', prompt: 'Ann asked: The phone numbers here:', audience: 'private', images: [{ mediaType: 'image/png', data: png }] });
+    expect(blocks).toContainEqual({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } });
+    expect(blocks.findIndex((b) => b.type === 'image')).toBeLessThan(blocks.findIndex((b) => b.type === 'text' && String(b.text).includes('phone numbers')));
+    expect(e.posted.at(-1)!.body).toBe('Leasing: +1 415 701 8439');
+  });
+
   it('lets an automation read a channel and post, with real results, the post stamped with the job (loop safety)', async () => {
     const e = env();
     const a = assistant('acct-1', e.env);

@@ -357,6 +357,44 @@ export async function validateAttachments(
   return [...new Set(fileIds)].map((fid) => byId.get(fid)!);
 }
 
+/** A picture as a hosted agent's turn takes it (Docs' AgentImage): its type and base64 bytes. */
+export interface AgentImageInput {
+  mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+  data: string;
+}
+
+/**
+ * The pictures of a Chat message, for the hosted agent it asks (Org.askAssistant, task #68): each PNG, JPEG, GIF or
+ * WebP the asker may read, up to `max`, as bytes — its thumbnail when the original is over `maxBytes` (the clients
+ * downscale before upload, so that is rare). `left` names the attachments not sent as pictures (other kinds, too
+ * many, unreadable), for the prompt to mention.
+ */
+export async function agentImagesOf(
+  list: FileDTO[] | undefined,
+  userId: string,
+  limits: { max: number; maxBytes: number },
+): Promise<{ images: AgentImageInput[]; left: string[] }> {
+  const images: AgentImageInput[] = [];
+  const left: string[] = [];
+  for (const dto of list ?? []) {
+    if (!IMAGE_MIMES.has(dto.mimeType) || images.length >= limits.max) {
+      left.push(dto.name);
+      continue;
+    }
+    try {
+      const f = await requireFileAccess(dto.id, userId);
+      if (f.sizeBytes <= limits.maxBytes) {
+        images.push({ mediaType: f.mimeType as AgentImageInput['mediaType'], data: (await readBlob(f.storageKey, f.encKeyId)).toString('base64') });
+      } else if (f.thumbKey) {
+        images.push({ mediaType: 'image/webp', data: (await readBlob(f.thumbKey, f.encKeyId)).toString('base64') });
+      } else left.push(dto.name);
+    } catch {
+      left.push(dto.name);
+    }
+  }
+  return { images, left };
+}
+
 /** Files attached to a set of messages, for DTO hydration. Returns messageId -> FileDTO[]. */
 export async function filesForMessages(messageIds: string[]): Promise<Map<string, FileDTO[]>> {
   const out = new Map<string, FileDTO[]>();
