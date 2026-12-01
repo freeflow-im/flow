@@ -6,7 +6,8 @@
 import { Hono, type Context } from 'hono';
 import type { Calendar, GoogleGrant } from '../calendar/object';
 import { consentUrl, exchangeCode, openState, returnUrl, sealState, type GoogleClient, type Tokens } from '../calendar/google';
-import { TIMING_HEADER, providerFor, timingLine } from '../calendar/rules';
+import { TIMING_HEADER, lookupProvider, timingLine } from '../calendar/rules';
+import { dohResolver } from '../directory/dns';
 import { parseParts, rayOf, requestRecord, serverTiming } from '../perf';
 import { calendarRequest, sharedWithCaller } from '../calendar/forward';
 import { googleProfile } from '../oauth';
@@ -14,6 +15,7 @@ import { ApiError, unauthorized } from '../errors';
 import { resolveAccountCaller, resolveCaller, type AuthEnv } from './auth';
 
 export interface CalendarRouteEnv extends AuthEnv {
+  DNS_RESOLVER_URL?: string;
   CALENDAR: DurableObjectNamespace<Calendar>;
   CALENDAR_ALLOW_INSECURE?: string;
   /** Google's OAuth client secret (GOOGLE_CLIENT_ID is the sign-in's): Google Calendar. A secret. */
@@ -33,7 +35,7 @@ async function userId(c: Context<{ Bindings: CalendarRouteEnv }>): Promise<strin
 calendarRoutes.get('/v1/calendar/providers', async (c) => {
   await userId(c);
   c.header('Cache-Control', 'no-store');
-  return c.json(providerFor(c.req.query('email') ?? ''));
+  return c.json(await lookupProvider(c.req.query('email') ?? '', dohResolver(c.env.DNS_RESOLVER_URL || 'https://cloudflare-dns.com/dns-query')));
 });
 
 const googleClient = (env: CalendarRouteEnv): GoogleClient | null => (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } : null);

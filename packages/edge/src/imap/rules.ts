@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { ApiError } from '../errors';
 import { CATEGORIES, TAB_CATEGORIES } from './categorize';
+import type { Resolve } from '../directory/dns';
 
 export type Security = 'tls' | 'starttls' | 'none';
 export interface ServerSettings { host: string; port: number; security: Security; username?: string }
@@ -78,6 +79,33 @@ export function providerFor(email: string): Provider | null {
   const address = email.trim();
   const p = found.provider;
   return { ...p, imap: { ...p.imap, username: address }, smtp: { ...p.smtp, username: address } };
+}
+
+/** Providers known by where a domain's mail goes, for an address on a company's own domain: the MX host pattern and the
+ * domain whose preset it uses. Only providers that take an app password with the address as the username. */
+const MX_PROVIDERS: { mx: RegExp; name: string; like: string }[] = [
+  { mx: /(^|\.)(google|googlemail)\.com$/, name: 'Google Workspace', like: 'gmail.com' },
+  { mx: /(^|\.)messagingengine\.com$/, name: 'Fastmail', like: 'fastmail.com' },
+];
+
+/** Which `MX_PROVIDERS` domain a domain's mail goes to (`gmail.com` for Google Workspace), or null. A failed lookup is null. */
+export async function mxProviderDomain(domain: string, resolve: Resolve): Promise<string | null> {
+  if (!HOSTNAME.test(domain) || !domain.includes('.')) return null;
+  const records = await resolve(domain, 'MX').catch(() => [] as string[]);
+  const hosts = records.map((r) => (r.trim().split(/\s+/)[1] ?? '').replace(/\.$/, '').toLowerCase()).filter(Boolean);
+  return MX_PROVIDERS.find((p) => hosts.some((h) => p.mx.test(h)))?.like ?? null;
+}
+
+/** `providerFor`, and for a domain it does not know, the preset of the provider its MX records point to (Google Workspace). */
+export async function lookupProvider(email: string, resolve: Resolve): Promise<Provider | null> {
+  const known = providerFor(email);
+  if (known) return known;
+  const domain = email.trim().toLowerCase().split('@')[1] ?? '';
+  const like = await mxProviderDomain(domain, resolve);
+  if (!like) return null;
+  const preset = providerFor(`${email.trim().split('@')[0]}@${like}`)!;
+  const address = email.trim();
+  return { ...preset, name: MX_PROVIDERS.find((p) => p.like === like)!.name, imap: { ...preset.imap, username: address }, smtp: { ...preset.smtp, username: address } };
 }
 
 /** Gmail keeps its own copy of what it sends in Sent Mail, so appending one would make two. */
