@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronRight } from 'lucide-react';
 import type { ChannelDTO, WorkspaceMemberDTO } from '@flow/shared';
-import type { SuiteMenuItem, SuiteMenuPicker } from '@flow/suite-bar';
+import { countLabel, type SuiteMenuItem, type SuiteMenuPicker } from '@flow/suite-bar';
 import { adminAddress } from '@flow/shared/addresses';
 import { channelAddress, readCollapsedAgents, SIDEBAR_CHANNELS, splitAgentChannels, writeCollapsedAgents } from '../lib/home';
 import { AppMenu, Collapse } from './AppMenu';
@@ -165,7 +165,13 @@ export function Avatar({ name, url }: { name: string; url: string | null }) {
 
 function Count({ app }: { app: AppLink }) {
   if (!app.count) return null;
-  return app.pill ? <span className="min-w-5 rounded-full bg-ink px-1.5 text-center text-xs font-semibold text-white">{app.count}</span> : <span className="text-xs text-muted">{app.count}</span>;
+  // Capped at 500+ and never squeezed, so the account's address beside it gets the rest of the row.
+  const label = countLabel(app.count);
+  return app.pill ? (
+    <span className="min-w-5 shrink-0 rounded-full bg-ink px-1.5 text-center text-xs font-semibold text-white" title={String(app.count)}>{label}</span>
+  ) : (
+    <span className="shrink-0 text-xs tabular-nums text-muted" title={String(app.count)} data-testid={`home-app-count-${app.id}`}>{label}</span>
+  );
 }
 
 /**
