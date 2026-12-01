@@ -12,39 +12,43 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function RawMcp({ org }: { org: WorkspaceDTO }) {
   const qc = useQueryClient();
-  const key = ['mcp-keys', org.id];
-  const list = useQuery({ queryKey: key, queryFn: () => mcpKeysApi.list(org.id) });
+  const queryKey = ['mcp-keys', org.id];
+  const list = useQuery({ queryKey, queryFn: () => mcpKeysApi.list(org.id) });
   const url = list.data?.mcpUrl ?? `${window.location.origin}/mcp`;
   const keys = list.data?.keys ?? [];
   const [name, setName] = useState('');
   const [fresh, setFresh] = useState<string | null>(null);
-  const [copied, setCopied] = useState<'url' | 'key' | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const create = useMutation({
     mutationFn: () => mcpKeysApi.create(org.id, name),
     onSuccess: async (r) => {
       setFresh(r.key);
       setName('');
-      await qc.invalidateQueries({ queryKey: key });
+      await qc.invalidateQueries({ queryKey });
     },
   });
   const remove = useMutation({
     mutationFn: (id: string) => mcpKeysApi.remove(org.id, id),
     onSuccess: async () => {
       setConfirming(null);
-      await qc.invalidateQueries({ queryKey: key });
+      await qc.invalidateQueries({ queryKey });
     },
   });
-  const copy = async (what: 'url' | 'key', text: string) => {
+  const copy = async (what: string, text: string) => {
     await navigator.clipboard?.writeText(text).catch(() => undefined);
     setCopied(what);
     setTimeout(() => setCopied(null), 1500);
   };
-  const config = JSON.stringify({ mcpServers: { freeflow: { type: 'http', url, headers: { Authorization: `Bearer ${fresh ?? '<your key>'}` } } } }, null, 2);
+  const key = fresh ?? '<your key>';
+  const commands = [
+    { id: 'claude', label: 'Claude Code', text: `claude mcp add --transport http freeflow ${url} --header "Authorization: Bearer ${key}"` },
+    { id: 'codex', label: 'Codex', text: `export FREEFLOW_MCP_KEY=${key}\ncodex mcp add freeflow --url ${url} --bearer-token-env-var FREEFLOW_MCP_KEY` },
+  ];
   return (
     <Card
       title="Raw MCP connect"
-      intro="Connect any MCP client without registering an agent: point it at this address and send a key as “Authorization: Bearer <key>”. A key acts as the admin who generated it, with access to chat, mail, calendar and documents (not the admin tools). Keys are stored hashed and shown only once."
+      intro="Connect Claude Code, Codex or any MCP client without registering an agent: generate a key, then add this address with the key as “Authorization: Bearer <key>”. A key acts as the admin who generated it, with access to chat, mail, calendar and documents (not the admin tools). Keys are stored hashed and shown only once."
       testid="card-raw-mcp"
     >
       <div className="flex flex-col gap-3">
@@ -52,6 +56,18 @@ export function RawMcp({ org }: { org: WorkspaceDTO }) {
           <span className="text-sm font-medium">MCP address</span>
           <code className="rounded-md border border-hairline bg-panel px-2 py-1 text-sm" data-testid="raw-mcp-url">{url}</code>
           <Button onClick={() => void copy('url', url)} testid="raw-mcp-copy-url">{copied === 'url' ? 'Copied' : 'Copy'}</Button>
+        </div>
+        <div className="flex flex-col gap-2" data-testid="raw-mcp-commands">
+          <div className="text-sm font-medium">Connect from a terminal{fresh ? ' (with your new key filled in)' : ''}:</div>
+          {commands.map((c) => (
+            <div key={c.id} className="flex flex-col gap-1">
+              <div className="flex items-center gap-2 text-xs text-muted">
+                <span>{c.label}</span>
+                <Button kind="link" onClick={() => void copy(c.id, c.text)} testid={`raw-mcp-copy-${c.id}`}>{copied === c.id ? 'Copied' : 'Copy'}</Button>
+              </div>
+              <pre className="overflow-auto rounded-md border border-hairline bg-panel p-2 text-xs whitespace-pre-wrap break-all" data-testid={`raw-mcp-${c.id}`}>{c.text}</pre>
+            </div>
+          ))}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <input className="min-w-0 flex-1 rounded-md border border-hairline px-2 py-1 text-sm text-ink" placeholder="Key name, e.g. CI runner" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} data-testid="raw-mcp-key-name" />
@@ -66,8 +82,6 @@ export function RawMcp({ org }: { org: WorkspaceDTO }) {
               <Button onClick={() => void copy('key', fresh)} testid="raw-mcp-copy-key">{copied === 'key' ? 'Copied' : 'Copy key'}</Button>
               <Button kind="link" onClick={() => setFresh(null)} testid="raw-mcp-dismiss">Done</Button>
             </div>
-            <div className="text-xs text-muted">For example, in a client's MCP configuration:</div>
-            <pre className="overflow-auto rounded-md border border-hairline bg-white p-2 text-xs" data-testid="raw-mcp-config">{config}</pre>
           </div>
         )}
         {list.isError && <ErrorLine error={errorText(list.error)} />}

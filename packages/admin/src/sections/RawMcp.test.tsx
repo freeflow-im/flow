@@ -48,19 +48,22 @@ describe('Raw MCP connect', () => {
     expect(row.textContent).toContain('ffk_…abcd');
     expect(row.textContent).toContain('never used');
     expect(screen.getByTestId('raw-mcp-url').textContent).toBe('https://app.test/mcp');
+    expect(screen.getByTestId('raw-mcp-claude').textContent).toContain('Bearer <your key>');
   });
 
-  it('generates a key, shown once with a client configuration, and lists it', async () => {
+  it('generates a key, shown once and filled into the Claude Code and Codex commands, and lists it', async () => {
     mount();
     await screen.findByTestId('raw-mcp-key-k1');
     fireEvent.change(screen.getByTestId('raw-mcp-key-name'), { target: { value: 'CI runner' } });
     fireEvent.click(screen.getByTestId('raw-mcp-generate'));
     expect((await screen.findByTestId('raw-mcp-key')).textContent).toBe('ffk_secretsecretwxyz');
-    expect(screen.getByTestId('raw-mcp-config').textContent).toContain('Bearer ffk_secretsecretwxyz');
+    expect(screen.getByTestId('raw-mcp-claude').textContent).toBe('claude mcp add --transport http freeflow https://app.test/mcp --header "Authorization: Bearer ffk_secretsecretwxyz"');
+    expect(screen.getByTestId('raw-mcp-codex').textContent).toBe('export FREEFLOW_MCP_KEY=ffk_secretsecretwxyz\ncodex mcp add freeflow --url https://app.test/mcp --bearer-token-env-var FREEFLOW_MCP_KEY');
     expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ name: 'CI runner' });
     await screen.findByTestId('raw-mcp-key-k2');
     fireEvent.click(screen.getByTestId('raw-mcp-dismiss'));
     expect(screen.queryByTestId('raw-mcp-key')).toBeNull();
+    expect(screen.getByTestId('raw-mcp-claude').textContent).not.toContain('ffk_');
   });
 
   it('deletes a key after confirming', async () => {
