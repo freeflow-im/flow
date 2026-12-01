@@ -27,10 +27,34 @@ export async function who(c: C) {
 
 export const BY_FILE = /^\/api\/(?:sheets|docs|decks|markdown|whiteboards|files|images|revisions)\/([^/]+)/;
 
-/** A request that names only a file: the directory knows which organization's object made it. */
+/**
+ * A file named after its kind: who it is shared with (/api/grants/<kind>/<id>), its public link (/api/sharing/<kind>/<id>)
+ * and what a share intent opens on (/api/places/<id>). The Public link dialog names nothing else: in a second
+ * organization it reached the first one's object, which said "This file cannot be shared."
+ */
+export const BY_SHARED = /^\/api\/(?:(?:grants|sharing)\/(?:sheet|deck|file)|places)\/([^/]+)/;
+
+/** The file a path names, or null: the directory knows which organization's object made it. */
+export function fileIdOf(pathname: string): string | null {
+  const id = (BY_FILE.exec(pathname) ?? BY_SHARED.exec(pathname))?.[1];
+  return id && !['import', 'at', 'fetch'].includes(id) ? decodeURIComponent(id) : null;
+}
+
+/**
+ * The organization of a folder's grants (/api/grants/folder/<id>): a folder's id is its root's key and its path
+ * (docs/server/access.ts' folderObjectId), and the key names the organization (`org:<id>`, `me:<user>:<id>`).
+ */
+export function folderPlace(pathname: string): string | null {
+  const id = /^\/api\/grants\/folder\/([^/]+)/.exec(pathname)?.[1];
+  const root = id ? /^(?:org:|me:[^:/]+:)([^:/]+)\//.exec(decodeURIComponent(id)) : null;
+  return root ? root[1] : null;
+}
+
+/** A request that names only a file or a folder. */
 async function placeOfFile(c: C): Promise<string | null> {
-  const id = BY_FILE.exec(new URL(c.req.url).pathname)?.[1];
-  return id && !['import', 'at', 'fetch'].includes(id) ? directory(c, 'organizationOfId', decodeURIComponent(id)) : null;
+  const { pathname } = new URL(c.req.url);
+  const id = fileIdOf(pathname);
+  return id ? directory(c, 'organizationOfId', id) : folderPlace(pathname);
 }
 
 /** A page reporting the file it shows (POST /api/recents, `{ kind, id }`): it is recorded where the file is. */
