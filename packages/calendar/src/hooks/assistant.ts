@@ -87,12 +87,14 @@ export function useCalendarAssistant({ org, context, handlers, onCalendarChanged
   }, [org, loads]);
 
   const send = useCallback(
-    (text: string) => {
+    (text: string, images: AgentImage[] = []) => {
       const message = text.trim();
-      if (!message || abortRef.current) return;
+      if ((!message && !images.length) || abortRef.current) return;
       const abort = new AbortController();
       abortRef.current = abort;
-      setItems((prev) => [...prev, { kind: 'user', text: message }]);
+      // Pasted or dropped images go with the first request, and show above the text as Docs' panel shows them.
+      const shown = images.map((img) => `data:${img.mediaType};base64,${img.data}`);
+      setItems((prev) => [...prev, { kind: 'user', text: message, ...(shown.length ? { images: shown } : {}) }]);
       setError(null);
       setRunning(true);
       const names = new Map<string, string>();
@@ -117,7 +119,7 @@ export function useCalendarAssistant({ org, context, handlers, onCalendarChanged
       void (async () => {
         // Whether the browser extension is there now (it may have been added or turned off since the page loaded).
         await checkBrowserExtension(true);
-        let req: AgentTurnRequest = { message, context: withBrowser(latest.current.context()), scope: CALENDAR_CHAT };
+        let req: AgentTurnRequest = { message, context: withBrowser(latest.current.context()), scope: CALENDAR_CHAT, ...(images.length ? { images } : {}) };
         try {
           for (;;) {
             const calls: { value: ClientToolCall[] | null } = { value: null };

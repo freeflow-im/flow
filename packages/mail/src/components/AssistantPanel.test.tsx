@@ -36,3 +36,58 @@ describe('AssistantPanel header', () => {
     expect(host.querySelector('[data-testid=mail-assistant-name]')!.textContent).toBe('Assistant');
   });
 });
+
+describe('images in the panel (task #68: ⌘V, drop, attach)', () => {
+  const png = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], 'shot.png', { type: 'image/png' });
+  /** A paste of these files into the box, as the browser sends it. */
+  const paste = (el: Element, files: File[]) => {
+    const e = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', { value: { items: files.map((f) => ({ kind: 'file', getAsFile: () => f })), files, types: ['Files'] } });
+    el.dispatchEvent(e);
+    return e;
+  };
+  /** Waits (reading the file is a task, not a microtask) until the thumbnails are there. */
+  const thumbsShown = async () => {
+    for (let i = 0; i < 50 && !host.querySelector('[data-testid=mail-assistant-attachments] img'); i++) await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+  };
+  // jsdom draws no images: a small one is sent as it is, so the size is all the panel needs.
+  beforeEach(() => vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 40, height: 30, close() {} }))));
+
+  it('takes a pasted screenshot as a thumbnail and sends it with the message, or alone', async () => {
+    const send = vi.fn();
+    await act(async () => root.render(createElement(AssistantPanel, props({ chat: { ...chat, send } }))));
+    const box = host.querySelector('textarea')!;
+    let e!: Event;
+    await act(async () => { e = paste(box, [png()]); });
+    await thumbsShown();
+    expect(e.defaultPrevented).toBe(true);
+    const thumbs = host.querySelector('[data-testid=mail-assistant-attachments]')!;
+    expect(thumbs.querySelectorAll('img')).toHaveLength(1);
+    const sendButton = host.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    expect(sendButton.disabled).toBe(false);
+    await act(async () => sendButton.click());
+    expect(send).toHaveBeenCalledWith('', [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }]);
+    expect(host.querySelector('[data-testid=mail-assistant-attachments]')).toBeNull();
+  });
+
+  it('keeps at most four, says so, and removes one on ×', async () => {
+    await act(async () => root.render(createElement(AssistantPanel, props())));
+    await act(async () => { paste(host.querySelector('textarea')!, [png(), png(), png(), png(), png()]); });
+    await thumbsShown();
+    const thumbs = () => host.querySelector('[data-testid=mail-assistant-attachments]')!;
+    expect(thumbs().querySelectorAll('img')).toHaveLength(4);
+    expect(thumbs().textContent).toMatch(/Only 4 images fit in one message/);
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Remove image"]')!.click());
+    expect(thumbs().querySelectorAll('img')).toHaveLength(3);
+  });
+
+  it('leaves a text paste to the box, and shows a sent message’s images', async () => {
+    const items = [{ kind: 'user', text: 'what is this?', images: ['data:image/png;base64,iVBORw0KGgo='] }];
+    await act(async () => root.render(createElement(AssistantPanel, props({ chat: { ...chat, items } as unknown as AssistantPanelProps['chat'] }))));
+    let e!: Event;
+    await act(async () => { e = paste(host.querySelector('textarea')!, []); });
+    expect(e.defaultPrevented).toBe(false);
+    expect(host.querySelector('[data-testid=mail-assistant-attachments]')).toBeNull();
+    expect(host.querySelector('img[alt="Attached image 1"]')!.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=');
+  });
+});
