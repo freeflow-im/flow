@@ -274,9 +274,9 @@ async function mcpEndpoint(c: C): Promise<Response> {
     console.log(`${c.req.method} ${endpoint} -> 401 ${who.reason} [${(c.req.header('user-agent') ?? '').slice(0, 24)}]`);
     return json({ error: 'unauthorized', reason: who.reason, error_description: who.description }, 401, { ...CORS, 'www-authenticate': wwwAuthenticate(issuer, endpoint, authorization ? 'invalid_token' : undefined, who.description) });
   }
-  const { userId, email, orgId, accountId, scope, agentId, agentMode, sponsorAccountId } = who.caller;
+  const { userId, email, orgId, accountId, scope, agentId, agentMode, sponsorAccountId, mcpKey } = who.caller;
   // A personal agent acts as its sponsor, marked `via`; a shared agent acts as itself, asked by the person whose client it is.
-  const caller = { userId, email, orgId, accountId, via: agentMode === 'shared' ? null : agentId, invokedBy: agentMode === 'shared' ? sponsorAccountId : null, agentMode: agentId ? agentMode : null, scope, endpoint, origin: issuer };
+  const caller = { userId, email, orgId, accountId, via: agentMode === 'shared' ? null : agentId, invokedBy: agentMode === 'shared' ? sponsorAccountId : null, agentMode: agentId ? agentMode : null, scope, endpoint, origin: issuer, mcpKey: !!mcpKey };
   // The suite's server, loaded on the first /mcp request rather than when the Worker starts (its startup CPU is capped).
   const [{ handleSuiteMcp }, { mcpContexts }] = await Promise.all([import('../mcp/suite.ts'), import('../mcp/contexts.ts')]);
   const res = await handleSuiteMcp(c.req.raw, caller, await mcpContexts(c.env as unknown as McpContextEnv, caller, (p) => c.executionCtx.waitUntil(p)));
@@ -316,6 +316,50 @@ mcpRoutes.delete('/v1/me/agent-connections/:id', async (c) => {
   const user = await apiUser(c);
   if (!user) return json({ error: { code: 'unauthorized', message: 'Not signed in' } }, 401);
   return (await oauth(c, 'disconnect', user.id, c.req.param('id'))) ? json({ ok: true }) : json({ error: { code: 'not_found', message: 'No such agent.' } }, 404);
+});
+
+// --- Static MCP keys: a member's own (Connect an agent), or with ?all=1 every member's for an admin (the directory checks) ---
+
+/** A person signed in to FreeFlow (session, cookie or bearer), never an agent's token: an agent mints no keys. */
+async function personUser(c: C): Promise<UserDTO | null> {
+  const header = c.req.header('authorization');
+  const token = (header?.startsWith('Bearer ') ? header.slice(7).trim() : getCookie(c, 'sid')) || null;
+  if (!token) return null;
+  return directory(c, 'authenticate', token).then((a) => (a.kind === 'session' ? a.user : null), () => null);
+}
+
+const v1Failure = (e: unknown) => {
+  if (e instanceof OAuthError) return json({ error: { code: e.code, message: e.message } }, e.status);
+  throw e;
+};
+
+mcpRoutes.get('/v1/workspaces/:org/mcp-keys', async (c) => {
+  const user = await personUser(c);
+  if (!user) return json({ error: { code: 'unauthorized', message: 'Not signed in' } }, 401);
+  try {
+    return json({ mcpUrl: `${issuerOf(c)}/mcp`, keys: await oauth(c, 'listKeys', user.id, c.req.param('org'), c.req.query('all') === '1') });
+  } catch (e) {
+    return v1Failure(e);
+  }
+});
+mcpRoutes.post('/v1/workspaces/:org/mcp-keys', async (c) => {
+  const user = await personUser(c);
+  if (!user) return json({ error: { code: 'unauthorized', message: 'Not signed in' } }, 401);
+  const body = (await c.req.json().catch(() => ({}))) as { name?: unknown; adminTools?: unknown };
+  try {
+    return json(await oauth(c, 'createKey', user.id, c.req.param('org'), typeof body.name === 'string' ? body.name : '', body.adminTools === true), 201);
+  } catch (e) {
+    return v1Failure(e);
+  }
+});
+mcpRoutes.delete('/v1/workspaces/:org/mcp-keys/:id', async (c) => {
+  const user = await personUser(c);
+  if (!user) return json({ error: { code: 'unauthorized', message: 'Not signed in' } }, 401);
+  try {
+    return (await oauth(c, 'deleteKey', user.id, c.req.param('org'), c.req.param('id'))) ? json({ ok: true }) : json({ error: { code: 'not_found', message: 'No such key.' } }, 404);
+  } catch (e) {
+    return v1Failure(e);
+  }
 });
 
 mcpRoutes.delete('/api/settings/agents/:id', async (c) => {

@@ -10,6 +10,7 @@ import { ModelPicker, Models } from './Models';
 import { Button, Card, Confirm, ErrorLine } from '../components/ui';
 import { CreateAgent } from './CreateAgent';
 import { AgentMemory } from './AgentMemory';
+import { RawMcp } from './RawMcp';
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -37,6 +38,7 @@ export function Agents({ org }: { org: WorkspaceDTO }) {
 
   return (
     <>
+      <RawMcp org={org} all />
       <Models org={org} />
       <TeamAgent org={org} />
       <CreateAgent org={org} initialAccess="shared" />

@@ -132,6 +132,15 @@ export const appsApi = {
 /** A hosted app's uploaded version, as Admin lists them. */
 export interface AppUploadDTO { name: string; version: number; manifest: UserAppManifest; files: Record<string, number>; by: string; at: string; installed: boolean; /** An image icon (user-apps.md §4), from this version's files. */ iconUrl?: string }
 
+/** A static MCP key (Connect an agent; every member's in Admin › Agents); the key itself is only in createKey's answer. */
+export interface McpKeyDTO { id: string; name: string; hint: string; createdBy: string; createdAt: string; lastUsedAt?: string; adminTools: boolean }
+
+export const mcpKeysApi = {
+  list: (org: string, all = false) => request<{ mcpUrl: string; keys: McpKeyDTO[] }>('GET', `${ws(org)}/mcp-keys${all ? '?all=1' : ''}`),
+  create: (org: string, name: string, adminTools = false) => request<{ key: string; info: McpKeyDTO }>('POST', `${ws(org)}/mcp-keys`, { name, adminTools }),
+  remove: (org: string, id: string) => request<{ ok: true }>('DELETE', `${ws(org)}/mcp-keys/${encodeURIComponent(id)}`),
+};
+
 export const connectionsApi = {
   list: () => request<{ mcpUrl: string; agents: AgentConnection[] }>('GET', '/v1/me/agent-connections'),
   disconnect: (id: string) => request<{ ok: true }>('DELETE', `/v1/me/agent-connections/${encodeURIComponent(id)}`),

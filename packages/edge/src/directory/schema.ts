@@ -336,4 +336,19 @@ export const DIRECTORY_MIGRATIONS: string[] = [
     expires_at INTEGER NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0
   );`,
+  // Static MCP keys (Connect an agent; Admin › Agents): a bearer key for /mcp without OAuth, made by a member and acting as
+  // them. `scope`: what it may do, the app scopes, with `admin:tools` only if an owner or admin
+  // ticked it. Only the key's SHA-256 is kept, with its last four characters to tell keys apart.
+  `CREATE TABLE mcp_keys (
+    id TEXT PRIMARY KEY,
+    hash TEXT NOT NULL UNIQUE,
+    org_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    hint TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+  CREATE INDEX mcp_keys_org ON mcp_keys(org_id);`,
 ];

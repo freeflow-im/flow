@@ -1,5 +1,14 @@
 # Decision log
 
+## 2026-11-30 — Static MCP keys act as the member who made them (Taskboard task 67)
+
+- **Ruling (Scott):** every member, not only admins, can make static MCP keys, with their own limited permissions. The
+  only scope choice is an Allow admin tools box, for owners and admins.
+- **Decision:** a key acts as its maker (every app scope, plus `admin:tools` if an owner or admin ticked it; those tools
+  are offered only while they still are one, checked per request), and stops when they leave or are suspended. Admin
+  tools run as the person with no `via` agent. No agent member is made. Members manage their own keys in Connect an agent; owners and admins see and can
+  revoke every member's keys in Admin › Agents. Only the SHA-256 is stored; the key is shown once.
+
 ## 2026-11-29 — The admin agent Carl is retired; owners' and admins' own agents get the admin tools (Taskboard task 58)
 
 - **Ruling (Scott):** remove Carl. On the Admin page, an owner's or admin's own assistant gets the admin tools; an external

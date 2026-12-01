@@ -123,4 +123,18 @@ describe('the suite’s /mcp server', () => {
     expect(await adminOf({ ...base, scope: 'files:read' }, as('owner'), fetch)).toBeUndefined();
     expect(await adminOf({ ...base, agentMode: 'shared', via: null }, as('owner'), fetch)).toBeUndefined();
   });
+
+  it('makes the admin context for a static MCP key granted admin:tools, acting as the person with no agent, while they are an owner or admin', async () => {
+    const key = { userId: 'u1', email: 'u1@test', orgId: 'o1', scope: 'files:read admin:tools', endpoint: '/mcp', origin: 'https://app.test', agentMode: null, via: null, mcpKey: true };
+    const as = (role: string) => async () => ({ user: null, token: null, authKind: null, ip: '', organizationId: 'o1', account: { role } }) as never;
+    const acted: unknown[] = [];
+    const fetch = () => async (_req: Request, actAs: unknown) => { acted.push(actAs); return new Response('{}'); };
+    const ctx = await adminOf(key, as('admin'), fetch);
+    expect(ctx).toBeDefined();
+    await ctx!.call('GET', '/members').catch(() => undefined);
+    expect(acted).toEqual([{ userId: 'u1', via: null }]);
+    expect(await adminOf(key, as('member'), fetch)).toBeUndefined();
+    expect(await adminOf({ ...key, scope: 'files:read' }, as('owner'), fetch)).toBeUndefined();
+    expect(await adminOf({ ...key, mcpKey: false }, as('owner'), fetch)).toBeUndefined();
+  });
 });

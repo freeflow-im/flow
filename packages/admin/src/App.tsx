@@ -103,7 +103,7 @@ export function App() {
               {section === 'apps' && <Apps org={org} admin={admin} />}
               {section === 'prompts' && admin && <Prompts org={org} />}
               {section === 'assistant' && <Assistant org={org} />}
-              {section === 'connect' && <Connect />}
+              {section === 'connect' && <Connect org={org} />}
               {section === 'automations' && <Automations org={org} />}
               {section === 'events' && admin && <EventLog org={org} />}
               {section === 'changelog' && admin && (

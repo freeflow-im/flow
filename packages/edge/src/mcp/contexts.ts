@@ -145,14 +145,16 @@ export async function mcpContexts(env: McpContextEnv, caller: McpRequestCaller, 
 
 /**
  * The admin tools (agents.md §1.4) for a token granted `admin:tools`: only a personal agent (acting as its person, `via`
- * it), and only while that person is an owner or admin of the organization, checked on every request. Each tool calls the
+ * it) or a static MCP key (the person, with no agent), and only while that person is an owner or admin of the
+ * organization, checked on every request. Each tool calls the
  * Admin app's /v1 route in this Worker as the person, so the route checks their role again.
  */
 export async function adminOf(caller: McpRequestCaller, who: () => Promise<CallerContext | null>, fetch: () => import('../assistant/adminTools.ts').AdminWorkerFetch): Promise<AdminToolContext | undefined> {
-  if (!caller.scope.split(' ').includes(ADMIN_TOOLS_SCOPE) || caller.agentMode !== 'personal' || !caller.via) return undefined;
+  const viaAgent = caller.agentMode === 'personal' && !!caller.via;
+  if (!caller.scope.split(' ').includes(ADMIN_TOOLS_SCOPE) || !(viaAgent || caller.mcpKey)) return undefined;
   const w = await who();
   if (!w?.account || !mayUseAdminTools(w.account.role)) return undefined;
-  return adminToolContext({ organizationId: caller.orgId, origin: caller.origin, actAs: { userId: caller.userId, via: caller.via }, fetch: fetch() });
+  return adminToolContext({ organizationId: caller.orgId, origin: caller.origin, actAs: { userId: caller.userId, via: viaAgent ? caller.via! : null }, fetch: fetch() });
 }
 
 /**
