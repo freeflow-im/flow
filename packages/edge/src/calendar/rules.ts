@@ -3,7 +3,8 @@
 // the request bodies, ids, and the timing line. The Calendar object (object.ts) and routes/calendar.ts use them.
 import { z } from 'zod';
 import { ApiError } from '../errors';
-import { isPrivateHost } from '../imap/rules';
+import { isPrivateHost, mxProviderDomain } from '../imap/rules';
+import type { Resolve } from '../directory/dns';
 
 export const calendarError = (status: number, code: string, message: string) => new ApiError(status, code, message);
 export const badRequest = (message: string) => calendarError(400, 'bad_request', message);
@@ -21,11 +22,24 @@ const PROVIDERS: { domains: string[]; provider: Provider }[] = [
 const GOOGLE = ['gmail.com', 'googlemail.com'];
 
 /** `GET /v1/calendar/providers?email=`: a preset (with the address as the username), `google` (sign in with Google), or null. */
-export function providerFor(email: string): (Provider & { username: string }) | { google: true; note: string } | null {
+export type ProviderAnswer = (Provider & { username: string }) | { google: true; note: string } | null;
+export function providerFor(email: string): ProviderAnswer {
   const domain = email.trim().toLowerCase().split('@')[1];
   if (!domain) return null;
   if (GOOGLE.includes(domain)) return { google: true, note: 'Google Calendar connects by signing in with Google, not with a password.' };
   const found = PROVIDERS.find((p) => p.domains.includes(domain));
+  return found ? { ...found.provider, username: email.trim() } : null;
+}
+
+/** `providerFor`, and for a domain it does not know, by where its mail goes: Google Workspace signs in with Google,
+ * a Fastmail domain gets the Fastmail preset. */
+export async function lookupProvider(email: string, resolve: Resolve): Promise<ProviderAnswer> {
+  const known = providerFor(email);
+  if (known) return known;
+  const domain = email.trim().toLowerCase().split('@')[1] ?? '';
+  const like = await mxProviderDomain(domain, resolve);
+  if (like === 'gmail.com') return { google: true, note: 'Google Workspace calendars connect by signing in with Google, not with a password.' };
+  const found = like ? PROVIDERS.find((p) => p.domains.includes(like)) : undefined;
   return found ? { ...found.provider, username: email.trim() } : null;
 }
 

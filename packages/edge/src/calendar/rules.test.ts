@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACTIVE_CADENCE_MS, IDLE_CADENCE_MS, checkUrl, eventIdOf, nextAlarmAt, normalizeUrl, occurrenceIdOf, providerFor, routeOf, splitId, timingLine } from './rules';
+import { ACTIVE_CADENCE_MS, IDLE_CADENCE_MS, checkUrl, eventIdOf, lookupProvider, nextAlarmAt, normalizeUrl, occurrenceIdOf, providerFor, routeOf, splitId, timingLine } from './rules';
 
 describe('calendar rules', () => {
   it('has presets for iCloud and Fastmail, Google as not yet, and nothing else', () => {
@@ -38,5 +38,15 @@ describe('calendar rules', () => {
     expect(nextAlarmAt(now - 3_600_000, now, true)).toBe(now + IDLE_CADENCE_MS);
     expect(nextAlarmAt(now - 2 * 86_400_000, now, true)).toBeNull();
     expect(nextAlarmAt(now, now, false)).toBeNull();
+  });
+});
+
+describe('lookupProvider', () => {
+  it('sends a Google Workspace domain to Google sign-in and a Fastmail domain to its preset', async () => {
+    const mx: Record<string, string[]> = { 'acme.test': ['1 aspmx.l.google.com.'], 'fm.test': ['10 in1-smtp.messagingengine.com.'] };
+    const resolve = async (name: string) => mx[name] ?? [];
+    expect(await lookupProvider('a@acme.test', resolve)).toMatchObject({ google: true });
+    expect(await lookupProvider('a@fm.test', resolve)).toMatchObject({ name: 'Fastmail', url: 'https://caldav.fastmail.com/', username: 'a@fm.test' });
+    expect(await lookupProvider('a@example.test', resolve)).toBeNull();
   });
 });

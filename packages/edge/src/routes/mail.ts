@@ -5,19 +5,20 @@
 import { Hono, type Context } from 'hono';
 import { SetLinkedAddressBody, type AccountDTO } from '@flow/shared';
 import type { Mail } from '../imap/object';
-import { TIMING_HEADER, providerFor, timingLine } from '../imap/rules';
+import { TIMING_HEADER, lookupProvider, timingLine } from '../imap/rules';
 import { ApiError, badRequest, unauthorized } from '../errors';
+import { dohResolver } from '../directory/dns';
 import { parseParts, rayOf, requestRecord, serverTiming } from '../perf';
 import { directory, resolveAccountCaller, resolveCaller, type AuthEnv } from './auth';
 
-export interface MailRouteEnv extends AuthEnv { MAIL: DurableObjectNamespace<Mail>; MAIL_ALLOW_INSECURE?: string }
+export interface MailRouteEnv extends AuthEnv { DNS_RESOLVER_URL?: string; MAIL: DurableObjectNamespace<Mail>; MAIL_ALLOW_INSECURE?: string }
 
 export const mailRoutes = new Hono<{ Bindings: MailRouteEnv }>();
 
 mailRoutes.get('/v1/mail/providers', async (c) => {
   if (!(await resolveCaller(c)).user) throw unauthorized('missing bearer token');
   c.header('Cache-Control', 'no-store');
-  return c.json(providerFor(c.req.query('email') ?? ''));
+  return c.json(await lookupProvider(c.req.query('email') ?? '', dohResolver(c.env.DNS_RESOLVER_URL || 'https://cloudflare-dns.com/dns-query')));
 });
 
 type C = Context<{ Bindings: MailRouteEnv }>;

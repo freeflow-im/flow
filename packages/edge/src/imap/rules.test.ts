@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { checkServer, isPrivateHost, parse, providerFor, savesSentCopy, sendSize, SendBody, NewAccount, timingLine, type ServerSettings } from './rules';
+import { describe, expect, it, vi } from 'vitest';
+import { checkServer, isPrivateHost, lookupProvider, parse, providerFor, savesSentCopy, sendSize, SendBody, NewAccount, timingLine, type ServerSettings } from './rules';
 
 const s = (host: string, port: number, security: ServerSettings['security']): ServerSettings => ({ host, port, security });
 const refused = (fn: () => void) => { try { fn(); return null; } catch (err) { return (err as { code: string; statusCode: number }); } };
@@ -69,6 +69,29 @@ describe('provider presets', () => {
   it('has none for other domains', () => {
     expect(providerFor('me@example.com')).toBeNull();
     expect(providerFor('not an address')).toBeNull();
+  });
+
+  it('knows a company domain by its MX records (Google Workspace, Fastmail)', async () => {
+    const mx: Record<string, string[]> = {
+      'acme.test': ['1 aspmx.l.google.com.', '5 alt1.aspmx.l.google.com.'],
+      'new.test': ['1 smtp.google.com.'],
+      'fm.test': ['10 in1-smtp.messagingengine.com.'],
+      'other.test': ['10 mx.other.test.'],
+    };
+    const resolve = vi.fn(async (name: string) => mx[name] ?? []);
+    const ws = await lookupProvider('Pat@Acme.test', resolve);
+    expect(ws?.name).toBe('Google Workspace');
+    expect(ws?.imap).toEqual({ host: 'imap.gmail.com', port: 993, security: 'tls', username: 'Pat@Acme.test' });
+    expect(ws?.smtp).toMatchObject({ host: 'smtp.gmail.com', username: 'Pat@Acme.test' });
+    expect(ws?.appPasswordUrl).toMatch(/^https:/);
+    expect((await lookupProvider('a@new.test', resolve))?.name).toBe('Google Workspace');
+    expect((await lookupProvider('a@fm.test', resolve))?.imap.host).toBe('imap.fastmail.com');
+    expect(await lookupProvider('a@other.test', resolve)).toBeNull();
+    expect(await lookupProvider('a@gone.test', async () => { throw new Error('dns down'); })).toBeNull();
+    resolve.mockClear();
+    expect((await lookupProvider('a@gmail.com', resolve))?.name).toBe('Gmail');
+    expect(await lookupProvider('not an address', resolve)).toBeNull();
+    expect(resolve).not.toHaveBeenCalled();
   });
 
   it('knows Gmail keeps its own sent copy', () => {
