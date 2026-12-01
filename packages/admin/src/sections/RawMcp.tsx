@@ -1,0 +1,101 @@
+// Raw MCP connect (Admin › Agents): the suite's MCP address and static keys for a client that cannot do OAuth, so nothing
+// has to be registered as an agent first. A key acts as the owner or admin who made it; it is shown once, when it is made,
+// and deleting it ends its access at once.
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Trash2 } from 'lucide-react';
+import type { WorkspaceDTO } from '@flow/shared';
+import { mcpKeysApi } from '../api';
+import { Button, Card, Confirm, ErrorLine } from '../components/ui';
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export function RawMcp({ org }: { org: WorkspaceDTO }) {
+  const qc = useQueryClient();
+  const key = ['mcp-keys', org.id];
+  const list = useQuery({ queryKey: key, queryFn: () => mcpKeysApi.list(org.id) });
+  const url = list.data?.mcpUrl ?? `${window.location.origin}/mcp`;
+  const keys = list.data?.keys ?? [];
+  const [name, setName] = useState('');
+  const [fresh, setFresh] = useState<string | null>(null);
+  const [copied, setCopied] = useState<'url' | 'key' | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const create = useMutation({
+    mutationFn: () => mcpKeysApi.create(org.id, name),
+    onSuccess: async (r) => {
+      setFresh(r.key);
+      setName('');
+      await qc.invalidateQueries({ queryKey: key });
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => mcpKeysApi.remove(org.id, id),
+    onSuccess: async () => {
+      setConfirming(null);
+      await qc.invalidateQueries({ queryKey: key });
+    },
+  });
+  const copy = async (what: 'url' | 'key', text: string) => {
+    await navigator.clipboard?.writeText(text).catch(() => undefined);
+    setCopied(what);
+    setTimeout(() => setCopied(null), 1500);
+  };
+  const config = JSON.stringify({ mcpServers: { freeflow: { type: 'http', url, headers: { Authorization: `Bearer ${fresh ?? '<your key>'}` } } } }, null, 2);
+  return (
+    <Card
+      title="Raw MCP connect"
+      intro="Connect any MCP client without registering an agent: point it at this address and send a key as “Authorization: Bearer <key>”. A key acts as the admin who generated it, with access to chat, mail, calendar and documents (not the admin tools). Keys are stored hashed and shown only once."
+      testid="card-raw-mcp"
+    >
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium">MCP address</span>
+          <code className="rounded-md border border-hairline bg-panel px-2 py-1 text-sm" data-testid="raw-mcp-url">{url}</code>
+          <Button onClick={() => void copy('url', url)} testid="raw-mcp-copy-url">{copied === 'url' ? 'Copied' : 'Copy'}</Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input className="min-w-0 flex-1 rounded-md border border-hairline px-2 py-1 text-sm text-ink" placeholder="Key name, e.g. CI runner" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} data-testid="raw-mcp-key-name" />
+          <Button kind="primary" disabled={create.isPending} onClick={() => create.mutate()} testid="raw-mcp-generate">{create.isPending ? 'Generating…' : 'Generate key'}</Button>
+        </div>
+        <ErrorLine error={create.isError ? errorText(create.error) : null} />
+        {fresh && (
+          <div className="flex flex-col gap-2 rounded-lg border border-hairline bg-panel p-3" data-testid="raw-mcp-new-key">
+            <div className="text-sm font-medium">Copy this key now: it will not be shown again.</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="break-all rounded-md border border-hairline bg-white px-2 py-1 text-xs" data-testid="raw-mcp-key">{fresh}</code>
+              <Button onClick={() => void copy('key', fresh)} testid="raw-mcp-copy-key">{copied === 'key' ? 'Copied' : 'Copy key'}</Button>
+              <Button kind="link" onClick={() => setFresh(null)} testid="raw-mcp-dismiss">Done</Button>
+            </div>
+            <div className="text-xs text-muted">For example, in a client's MCP configuration:</div>
+            <pre className="overflow-auto rounded-md border border-hairline bg-white p-2 text-xs" data-testid="raw-mcp-config">{config}</pre>
+          </div>
+        )}
+        {list.isError && <ErrorLine error={errorText(list.error)} />}
+        {list.isSuccess && keys.length === 0 && <p className="text-sm text-muted" data-testid="raw-mcp-keys-empty">No keys yet.</p>}
+        {keys.length > 0 && (
+          <ul className="divide-y divide-hairline rounded-lg border border-hairline" data-testid="raw-mcp-keys">
+            {keys.map((k) => (
+              <li key={k.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm" data-testid={`raw-mcp-key-${k.id}`}>
+                <span className="font-medium">{k.name}</span>
+                <code className="text-xs text-muted">ffk_…{k.hint}</code>
+                <span className="text-xs text-muted">
+                  by {k.createdBy || 'unknown'} · made {new Date(k.createdAt).toLocaleDateString()}
+                  {k.lastUsedAt ? ` · used ${new Date(k.lastUsedAt).toLocaleString()}` : ' · never used'}
+                </span>
+                <span className="flex-1" />
+                {confirming === k.id ? (
+                  <Confirm question={`Delete ${k.name}? Clients using it stop at once.`} busy={remove.isPending} onYes={() => remove.mutate(k.id)} onNo={() => setConfirming(null)} testid={`raw-mcp-delete-confirm-${k.id}`} />
+                ) : (
+                  <button type="button" className="rounded p-1 text-muted hover:bg-hover hover:text-danger" aria-label={`Delete ${k.name}`} title="Delete key" onClick={() => setConfirming(k.id)} data-testid={`raw-mcp-delete-${k.id}`}>
+                    <Trash2 size={16} />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <ErrorLine error={remove.isError ? errorText(remove.error) : null} />
+      </div>
+    </Card>
+  );
+}

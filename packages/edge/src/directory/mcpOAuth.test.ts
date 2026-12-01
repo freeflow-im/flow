@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { APP_MANIFESTS } from '@flow/shared/manifests';
 import { DirectoryCore, type Sql } from './core';
-import { authorizationServerMetadata, cleanScope, grantedScope, isResource, McpOAuth, OAuthError, offeredGroups, protectedResourceMetadata, redirectMatches, wwwAuthenticate } from './mcpOAuth';
+import { authorizationServerMetadata, cleanScope, MCP_KEY_PREFIX, grantedScope, isResource, McpOAuth, OAuthError, offeredGroups, protectedResourceMetadata, redirectMatches, wwwAuthenticate } from './mcpOAuth';
 
 const ISSUER = 'https://app.test';
 
@@ -347,5 +347,36 @@ describe('MCP OAuth in the directory', () => {
     sql.exec('UPDATE oauth_device SET last_poll_at = 0');
     const t = oauth.token(ISSUER, { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: d.device_code });
     expect(t.scope).toBe('mail:read mail:write mail:send');
+  });
+
+  it('makes static MCP keys for owners and admins only, keeps only their hash, and lets /mcp use one until it is deleted', () => {
+    expect(() => oauth.createKey('u1', 'orgB', 'x')).toThrow(OAuthError); // a member, not an admin
+    expect(() => oauth.listKeys('u2', 'orgA')).toThrow(/owner or admin/);
+    const { key, info } = oauth.createKey('u1', 'orgA', '  CI runner  ');
+    expect(key.startsWith(MCP_KEY_PREFIX)).toBe(true);
+    expect(info).toMatchObject({ name: 'CI runner', hint: key.slice(-4), createdBy: 'u1' });
+    const stored = sql.exec('SELECT * FROM mcp_keys').toArray();
+    expect(JSON.stringify(stored)).not.toContain(key);
+    expect(stored[0]!.hash).toBe(createHash('sha256').update(key).digest('base64url'));
+    expect(oauth.listKeys('u1', 'orgA').map((k) => k.id)).toEqual([info.id]);
+    expect(oauth.listKeys('u2', 'orgC')).toEqual([]);
+
+    const who = oauth.authenticate(ISSUER, `Bearer ${key}`);
+    if (!who.ok) throw new Error(who.description);
+    expect(who.caller).toMatchObject({ userId: 'u1', orgId: 'orgA', accountId: 'acc-u1-orgA', agentId: null });
+    expect(who.caller.scope.split(' ')).toContain('mail:read');
+    expect(who.caller.scope.split(' ')).not.toContain('admin:tools');
+    expect(oauth.listKeys('u1', 'orgA')[0]!.lastUsedAt).toBeTruthy();
+
+    // Demoted, the key stops; promoted again, it works.
+    sql.exec("UPDATE accounts SET role = 'member' WHERE id = 'acc-u1-orgA'");
+    expect(oauth.authenticate(ISSUER, `Bearer ${key}`)).toMatchObject({ ok: false, reason: 'not_an_admin', status: 403 });
+    sql.exec("UPDATE accounts SET role = 'owner' WHERE id = 'acc-u1-orgA'");
+    expect(oauth.authenticate(ISSUER, `Bearer ${key}`).ok).toBe(true);
+
+    expect(oauth.deleteKey('u2', 'orgC', info.id)).toBe(false); // another organization's key
+    expect(oauth.deleteKey('u1', 'orgA', info.id)).toBe(true);
+    expect(oauth.authenticate(ISSUER, `Bearer ${key}`)).toMatchObject({ ok: false, reason: 'unknown_key' });
+    expect(oauth.listKeys('u1', 'orgA')).toEqual([]);
   });
 });

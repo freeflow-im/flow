@@ -122,6 +122,15 @@ export interface McpCaller { userId: string; email: string; orgId: string; accou
 /** A failure is a 401 unless it carries a status (403 for an inactive account). */
 export type McpAuth = { ok: true; caller: McpCaller } | { ok: false; reason: string; description: string; status?: number };
 
+/** A static MCP key as Admin › Agents lists it: never the key itself, which is shown once when it is made. */
+export interface McpKeyDTO { id: string; name: string; hint: string; createdBy: string; createdAt: string; lastUsedAt?: string }
+
+/** Every static key starts so, which tells /mcp to look it up among the keys rather than the OAuth tokens. */
+export const MCP_KEY_PREFIX = 'ffk_';
+/** What a static key may do: every app scope, but never the admin tools (those go to an agent acting as an admin, agents.md §1.4). */
+export const MCP_KEY_SCOPE = (): string => MCP_SCOPES.filter((s) => s !== ADMIN_TOOLS_SCOPE).join(' ');
+const MAX_KEYS = 50;
+
 export interface McpConnection {
   id: string;
   name: string;
@@ -601,6 +610,7 @@ export class McpOAuth {
     const refresh = `POST ${issuer}/oauth/token as a form with grant_type=refresh_token, refresh_token=<the refresh token from your sign-in> and client_id=<your client id>. Keep the refresh token it returns in place of the old one: each works once.`;
     const m = /^Bearer\s+(\S+)$/i.exec(authorization ?? '');
     if (!m) return { ok: false, reason: 'no_token', description: 'Send an access token as "Authorization: Bearer <token>".' };
+    if (m[1]!.startsWith(MCP_KEY_PREFIX)) return this.authenticateKey(m[1]!);
     const row = this.one('SELECT * FROM oauth_tokens WHERE hash = ?', sha(m[1]!));
     if (!row) return { ok: false, reason: 'unknown_token', description: `This access token is not known here; it may have expired some time ago. If you have a refresh token, get a new access token without signing in again: ${refresh} Otherwise sign in again.` };
     if (row.kind === 'refresh') return { ok: false, reason: 'refresh_token_sent', description: `That is a refresh token, not an access token. Exchange it for an access token: ${refresh}` };
@@ -665,6 +675,70 @@ export class McpOAuth {
     // and stays (retireIdlePersonalAgent touches personal ones alone).
     if (row.agent_id) retireIdlePersonalAgent(this.sql, row.agent_id as string);
     return true;
+  }
+
+  // --- Static keys (Admin › Agents › Raw MCP connect) -------------------------------------------------------------
+
+  /** Owners and admins only: the key acts as whoever made it, so only someone trusted with the organization may. */
+  private requireAdmin(userId: string, orgId: string): void {
+    const ok = this.one("SELECT 1 AS x FROM accounts WHERE user_id = ? AND organization_id = ? AND state = 'active' AND role IN ('owner', 'admin')", userId, orgId);
+    if (!ok) throw new OAuthError('forbidden', 'Only an owner or admin of this organization can manage MCP keys.', 403);
+  }
+
+  listKeys(userId: string, orgId: string): McpKeyDTO[] {
+    this.requireAdmin(userId, orgId);
+    return this.rows(
+      `SELECT k.id, k.name, k.hint, k.created_at, k.last_used_at, COALESCE(u.display_name, u.email, '') AS by FROM mcp_keys k
+       LEFT JOIN users u ON u.id = k.user_id WHERE k.org_id = ? ORDER BY k.created_at DESC`,
+      orgId,
+    ).map((r) => ({
+      id: r.id as string,
+      name: r.name as string,
+      hint: r.hint as string,
+      createdBy: r.by as string,
+      createdAt: iso(r.created_at as number),
+      ...(r.last_used_at ? { lastUsedAt: iso(r.last_used_at as number) } : {}),
+    }));
+  }
+
+  /** Makes a key; the answer is the only time the key itself is seen. */
+  createKey(userId: string, orgId: string, name: string): { key: string; info: McpKeyDTO } {
+    this.requireAdmin(userId, orgId);
+    const clean = (name ?? '').trim().slice(0, 80) || 'MCP key';
+    const count = (this.one('SELECT COUNT(*) AS n FROM mcp_keys WHERE org_id = ?', orgId)?.n as number) ?? 0;
+    if (count >= MAX_KEYS) throw new OAuthError('too_many_keys', `An organization can have at most ${MAX_KEYS} MCP keys. Delete one first.`, 400);
+    const key = MCP_KEY_PREFIX + newToken();
+    const id = randomUUID();
+    const now = Date.now();
+    this.sql.exec('INSERT INTO mcp_keys (id, hash, org_id, user_id, name, hint, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', id, sha(key), orgId, userId, clean, key.slice(-4), now);
+    return { key, info: this.listKeys(userId, orgId).find((k) => k.id === id)! };
+  }
+
+  /** Deletes a key: it stops working at once. False when the organization has no such key. */
+  deleteKey(userId: string, orgId: string, id: string): boolean {
+    this.requireAdmin(userId, orgId);
+    const had = !!this.one('SELECT 1 AS x FROM mcp_keys WHERE id = ? AND org_id = ?', id, orgId);
+    this.sql.exec('DELETE FROM mcp_keys WHERE id = ? AND org_id = ?', id, orgId);
+    return had;
+  }
+
+  /** A static key on /mcp: it acts as the owner or admin who made it, while they still are one. */
+  private authenticateKey(raw: string): McpAuth {
+    const row = this.one('SELECT id, org_id, user_id, last_used_at FROM mcp_keys WHERE hash = ?', sha(raw));
+    if (!row) return { ok: false, reason: 'unknown_key', description: 'This MCP key is not known here; it may have been deleted. Ask an admin of the organization for a new one (Admin › Agents › Raw MCP connect).' };
+    const userId = row.user_id as string;
+    const orgId = row.org_id as string;
+    const email = this.emailOf(userId);
+    if (email === null) return { ok: false, reason: 'no_account', description: 'The account that made this MCP key no longer exists.' };
+    const account = this.one('SELECT id, state, role FROM accounts WHERE user_id = ? AND organization_id = ?', userId, orgId);
+    if (!account || account.state === 'removed') return { ok: false, reason: 'not_a_member', description: 'The person who made this MCP key is no longer a member of the organization.' };
+    const refused = accountGate({ state: account.state as AccountState });
+    if (refused) return { ok: false, reason: refused.code, description: refused.message, status: refused.statusCode };
+    if (account.role !== 'owner' && account.role !== 'admin') return { ok: false, reason: 'not_an_admin', description: 'The person who made this MCP key is no longer an owner or admin of the organization.', status: 403 };
+    const now = Date.now();
+    // Written at most once a minute, so a busy client does not write on every call.
+    if (!row.last_used_at || now - (row.last_used_at as number) > 60_000) this.sql.exec('UPDATE mcp_keys SET last_used_at = ? WHERE id = ?', now, row.id);
+    return { ok: true, caller: { userId, email, orgId, accountId: account.id as string, scope: MCP_KEY_SCOPE(), agentId: null, agentMode: null, sponsorAccountId: null } };
   }
 
   private purge(): void {

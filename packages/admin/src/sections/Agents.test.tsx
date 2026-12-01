@@ -37,6 +37,7 @@ beforeEach(() => {
     calls.push({ method, path, body: init?.body && typeof init.body === 'string' ? JSON.parse(init.body) : undefined });
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
     if ((path.split('?')[0] ?? '').endsWith('/members')) return json({ members: [member('Ann', { role: 'owner' }), member('Bob'), member('Omni', { isAgent: true, sponsorId: 'u-ann', statusText: 'the team helper' }), member('Ada', { isAgent: true, sponsorId: 'u-ann', kind: 'personal_agent', agentRuntime: 'hosted' })] });
+    if (path.endsWith('/mcp-keys')) return json({ mcpUrl: 'https://app.test/mcp', keys: [] });
     if (path.endsWith('/accounts')) return json({ accounts });
     if (path === '/v1/workspaces/o1/assistant/models' && method === 'GET') return json(MODELS);
     if (path.startsWith('/v1/workspaces/o1/assistant/models')) return json({ ok: true, models: { ...MODELS, defaultId: 'e-luna' } });
