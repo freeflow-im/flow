@@ -36,7 +36,10 @@ describe('the card\'s words', () => {
 
   it('an event the calendar server held: the organizer emailed, and where to add it', () => {
     expect(answeredText('accepted', { replied: 'email', held: true }, 'Shaun')).toBe(`You're going. Shaun was emailed your answer. Your calendar would not add the event: if Gmail shows "Add to calendar" on this message, choose it there.`);
-    expect(answeredText('declined', { replied: 'failed', replyError: 'SMTP is down', held: true }, 'Shaun')).toMatch(/^You declined\. Shaun could not be told: SMTP is down Your calendar would not add/);
+    expect(answeredText('tentative', { replied: 'failed', replyError: 'SMTP is down', held: true }, 'Shaun')).toMatch(/^You said maybe\. Shaun could not be told: SMTP is down Your calendar would not add/);
+    // A "no" has nothing to add; a private copy made is said.
+    expect(answeredText('declined', { replied: 'email', held: true }, 'Shaun')).toBe('You declined. Shaun was emailed your answer.');
+    expect(answeredText('accepted', { replied: 'email', held: true, copied: true }, 'Shaun')).toBe(`You're going. Shaun was emailed your answer. Your calendar would not take the invitation, so a copy of the event is on your calendar.`);
   });
 });
 
