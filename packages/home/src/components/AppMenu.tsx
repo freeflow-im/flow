@@ -25,7 +25,7 @@ import {
   Users,
   type LucideProps,
 } from 'lucide-react';
-import type { SuiteMenuIcon, SuiteMenuItem } from '@flow/suite-bar';
+import { countLabel, type SuiteMenuIcon, type SuiteMenuItem } from '@flow/suite-bar';
 
 const ICONS: Record<Exclude<SuiteMenuIcon, 'dot'>, ComponentType<LucideProps>> = {
   inbox: Inbox,
@@ -160,7 +160,7 @@ function MenuRow({ item, depth, selected, onItem }: { item: SuiteMenuItem; depth
       >
         <Icon item={item} />
         <span className="min-w-0 flex-1 truncate">{item.label}</span>
-        {!!item.count && <span className="text-xs text-muted tabular-nums">{item.count > 9999 ? '9999+' : item.count}</span>}
+        {!!item.count && <span className="shrink-0 text-xs text-muted tabular-nums" title={String(item.count)}>{countLabel(item.count)}</span>}
       </button>
     </li>
   );

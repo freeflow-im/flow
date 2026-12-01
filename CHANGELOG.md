@@ -12,6 +12,7 @@ This file keeps two things:
 
 ## Parity
 
+- **Mail unread counts capped at 500+ are on web and desktop only (2026-11-30, Taskboard task 66).** Mail and Home are web only; macOS and iOS have no Mail (deliberate).
 - **Contact photos and vCard import are on web and desktop only (2026-11-29, Taskboard task 44).** They are in the suite's Contacts app, which macOS and iOS do not have; the contacts tools leave photos out (deliberate, as for the rest of Contacts).
 - **Emailing a People list is on web and desktop only (2026-11-29, Taskboard task 62).** The composer and Emails sent are in the suite's Contacts app, which macOS and iOS do not have; the unsubscribe pages work in any browser (deliberate, as for the rest of People).
 - **People is on web and desktop only (2026-11-29, Taskboard task 60).** The People view is in the suite's Contacts app, which macOS and iOS do not have; agents reach the same people through the MCP tools (deliberate, as for the rest of Contacts).

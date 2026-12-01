@@ -5,7 +5,7 @@
 // folder to move them there (lib/dnd.ts).
 import { useState, type ComponentType } from 'react';
 import { Archive, BookUser, ChevronDown, ChevronRight, File, Folder, Inbox, Mail, OctagonAlert, Pencil, Plus, Send, Settings, Star, Trash2, type LucideProps } from 'lucide-react';
-import { APP_MANIFESTS } from '@flow/suite-bar';
+import { APP_MANIFESTS, countLabel } from '@flow/suite-bar';
 import type { MailAccount, MailFolder, SpecialUse } from '../api';
 import { useDropTarget } from '../lib/dnd';
 import { folderLabel, orderFolders, type FolderNode } from '../lib/folders';
@@ -47,7 +47,7 @@ const row = 'flex h-[34px] w-full items-center gap-3 rounded-lg px-3 text-left t
 const selected = 'bg-row-selected font-semibold hover:bg-row-selected';
 
 function Count({ n }: { n: number }) {
-  return n > 0 ? <span className="ml-auto pl-2 text-xs tabular-nums text-muted">{n > 9999 ? '9999+' : n}</span> : null;
+  return n > 0 ? <span className="ml-auto shrink-0 pl-2 text-xs tabular-nums text-muted" title={String(n)}>{countLabel(n)}</span> : null;
 }
 
 function Avatar({ name, email }: { name: string; email: string }) {
