@@ -297,10 +297,10 @@ export function MessageList(p: MessageListProps) {
       {!p.query && p.tabBar}
       {p.query && (
         <div className="flex shrink-0 items-center gap-2 border-b border-hairline bg-selected-blue px-4 py-1.5 text-[14px]">
-          <span className="min-w-0 flex-1 truncate">
+          <span className="min-w-0 truncate">
             Results for <b>“{p.query}”</b>
           </span>
-          <button type="button" className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-primary hover:bg-primary-tint" onClick={p.onClearQuery}>
+          <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-primary hover:bg-primary-tint" onClick={p.onClearQuery}>
             <ArrowLeft className="size-3.5" /> Clear search
           </button>
         </div>
