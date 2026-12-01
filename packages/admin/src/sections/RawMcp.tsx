@@ -17,14 +17,18 @@ export function RawMcp({ org, all = false }: { org: WorkspaceDTO; all?: boolean 
   const url = list.data?.mcpUrl ?? `${window.location.origin}/mcp`;
   const keys = list.data?.keys ?? [];
   const [name, setName] = useState('');
+  // The admin tools (agents.md §1.4) are offered to owners and admins only; the server checks again.
+  const admin = org.role === 'owner' || org.role === 'admin';
+  const [adminTools, setAdminTools] = useState(false);
   const [fresh, setFresh] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const create = useMutation({
-    mutationFn: () => mcpKeysApi.create(org.id, name),
+    mutationFn: () => mcpKeysApi.create(org.id, name, admin && adminTools),
     onSuccess: async (r) => {
       setFresh(r.key);
       setName('');
+      setAdminTools(false);
       await qc.invalidateQueries({ queryKey });
     },
   });
@@ -50,7 +54,7 @@ export function RawMcp({ org, all = false }: { org: WorkspaceDTO; all?: boolean 
       title="Raw MCP connect"
       intro={
         all
-          ? "Connect Claude Code, Codex or any MCP client without registering an agent: generate a key, then add this address with the key as “Authorization: Bearer <key>”. Every member can make keys in Connect an agent; each acts as its maker, with their permissions (never the admin tools). Below are every member's keys: delete one to end its access at once."
+          ? "Connect Claude Code, Codex or any MCP client without registering an agent: generate a key, then add this address with the key as “Authorization: Bearer <key>”. Every member can make keys in Connect an agent; each acts as its maker, with their permissions, and only an owner's or admin's key may get the admin tools. Below are every member's keys: delete one to end its access at once."
           : 'Connect Claude Code, Codex or any MCP client without registering an agent: generate a key, then add this address with the key as “Authorization: Bearer <key>”. A key acts as you, with your permissions. Keys are stored hashed and shown only once; delete one to end its access at once.'
       }
       testid="card-raw-mcp"
@@ -77,6 +81,15 @@ export function RawMcp({ org, all = false }: { org: WorkspaceDTO; all?: boolean 
           <input className="min-w-0 flex-1 rounded-md border border-hairline px-2 py-1 text-sm text-ink" placeholder="Key name, e.g. CI runner" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} data-testid="raw-mcp-key-name" />
           <Button kind="primary" disabled={create.isPending} onClick={() => create.mutate()} testid="raw-mcp-generate">{create.isPending ? 'Generating…' : 'Generate key'}</Button>
         </div>
+        {admin && (
+          <label className="flex items-start gap-2 text-sm" data-testid="raw-mcp-admin-tools-label">
+            <input type="checkbox" className="mt-1" checked={adminTools} onChange={(e) => setAdminTools(e.target.checked)} data-testid="raw-mcp-admin-tools" />
+            <span>
+              Allow admin tools
+              <span className="block text-xs text-muted">The key can also manage this organization as you (members, agents, settings), for as long as you are an owner or admin.</span>
+            </span>
+          </label>
+        )}
         <ErrorLine error={create.isError ? errorText(create.error) : null} />
         {fresh && (
           <div className="flex flex-col gap-2 rounded-lg border border-hairline bg-panel p-3" data-testid="raw-mcp-new-key">
@@ -96,6 +109,7 @@ export function RawMcp({ org, all = false }: { org: WorkspaceDTO; all?: boolean 
               <li key={k.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm" data-testid={`raw-mcp-key-${k.id}`}>
                 <span className="font-medium">{k.name}</span>
                 <code className="text-xs text-muted">ffk_…{k.hint}</code>
+                {k.adminTools && <span className="rounded bg-warn-bg px-1.5 py-0.5 text-xs text-warn" data-testid={`raw-mcp-admin-badge-${k.id}`}>admin tools</span>}
                 <span className="text-xs text-muted">
                   by {k.createdBy || 'unknown'} · made {new Date(k.createdAt).toLocaleDateString()}
                   {k.lastUsedAt ? ` · used ${new Date(k.lastUsedAt).toLocaleString()}` : ' · never used'}

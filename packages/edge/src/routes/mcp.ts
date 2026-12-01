@@ -274,9 +274,9 @@ async function mcpEndpoint(c: C): Promise<Response> {
     console.log(`${c.req.method} ${endpoint} -> 401 ${who.reason} [${(c.req.header('user-agent') ?? '').slice(0, 24)}]`);
     return json({ error: 'unauthorized', reason: who.reason, error_description: who.description }, 401, { ...CORS, 'www-authenticate': wwwAuthenticate(issuer, endpoint, authorization ? 'invalid_token' : undefined, who.description) });
   }
-  const { userId, email, orgId, accountId, scope, agentId, agentMode, sponsorAccountId } = who.caller;
+  const { userId, email, orgId, accountId, scope, agentId, agentMode, sponsorAccountId, mcpKey } = who.caller;
   // A personal agent acts as its sponsor, marked `via`; a shared agent acts as itself, asked by the person whose client it is.
-  const caller = { userId, email, orgId, accountId, via: agentMode === 'shared' ? null : agentId, invokedBy: agentMode === 'shared' ? sponsorAccountId : null, agentMode: agentId ? agentMode : null, scope, endpoint, origin: issuer };
+  const caller = { userId, email, orgId, accountId, via: agentMode === 'shared' ? null : agentId, invokedBy: agentMode === 'shared' ? sponsorAccountId : null, agentMode: agentId ? agentMode : null, scope, endpoint, origin: issuer, mcpKey: !!mcpKey };
   // The suite's server, loaded on the first /mcp request rather than when the Worker starts (its startup CPU is capped).
   const [{ handleSuiteMcp }, { mcpContexts }] = await Promise.all([import('../mcp/suite.ts'), import('../mcp/contexts.ts')]);
   const res = await handleSuiteMcp(c.req.raw, caller, await mcpContexts(c.env as unknown as McpContextEnv, caller, (p) => c.executionCtx.waitUntil(p)));
@@ -345,9 +345,9 @@ mcpRoutes.get('/v1/workspaces/:org/mcp-keys', async (c) => {
 mcpRoutes.post('/v1/workspaces/:org/mcp-keys', async (c) => {
   const user = await personUser(c);
   if (!user) return json({ error: { code: 'unauthorized', message: 'Not signed in' } }, 401);
-  const body = (await c.req.json().catch(() => ({}))) as { name?: unknown };
+  const body = (await c.req.json().catch(() => ({}))) as { name?: unknown; adminTools?: unknown };
   try {
-    return json(await oauth(c, 'createKey', user.id, c.req.param('org'), typeof body.name === 'string' ? body.name : ''), 201);
+    return json(await oauth(c, 'createKey', user.id, c.req.param('org'), typeof body.name === 'string' ? body.name : '', body.adminTools === true), 201);
   } catch (e) {
     return v1Failure(e);
   }

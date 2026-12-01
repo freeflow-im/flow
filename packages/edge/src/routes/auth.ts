@@ -25,7 +25,7 @@ export interface AuthEnv {
    * assistant/adminTools.ts): the owner or admin they act as, and the agent they act through, which the caller context
    * carries as `via`. Never a binding or a header, so nothing outside can set it; the request's own token is ignored.
    */
-  ADMIN_ACT_AS?: { userId: string; via: string };
+  ADMIN_ACT_AS?: { userId: string; via: string | null };
 }
 type Vars = { user: UserDTO; token: string; authKind: 'session' | 'agent' };
 type C = Context<{ Bindings: AuthEnv; Variables: Vars }>;

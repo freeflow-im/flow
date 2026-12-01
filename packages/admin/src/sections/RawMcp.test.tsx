@@ -13,7 +13,7 @@ let calls: { method: string; path: string; body?: unknown }[];
 
 beforeEach(() => {
   calls = [];
-  keys = [{ id: 'k1', name: 'Old runner', hint: 'abcd', createdBy: 'Ann', createdAt: '2026-11-01T00:00:00.000Z' }];
+  keys = [{ id: 'k1', name: 'Old runner', hint: 'abcd', createdBy: 'Ann', createdAt: '2026-11-01T00:00:00.000Z', adminTools: false }];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
     const method = init?.method ?? 'GET';
@@ -21,9 +21,9 @@ beforeEach(() => {
     calls.push({ method, path, body });
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
     if (method === 'GET' && path === '/v1/workspaces/o1/mcp-keys') return json({ mcpUrl: 'https://app.test/mcp', keys });
-    if (method === 'GET' && path === '/v1/workspaces/o1/mcp-keys?all=1') return json({ mcpUrl: 'https://app.test/mcp', keys: [...keys, { id: 'k9', name: 'Bob laptop', hint: 'zzzz', createdBy: 'Bob', createdAt: '2026-11-02T00:00:00.000Z' }] });
+    if (method === 'GET' && path === '/v1/workspaces/o1/mcp-keys?all=1') return json({ mcpUrl: 'https://app.test/mcp', keys: [...keys, { id: 'k9', name: 'Bob laptop', hint: 'zzzz', createdBy: 'Bob', createdAt: '2026-11-02T00:00:00.000Z', adminTools: false }] });
     if (method === 'POST' && path === '/v1/workspaces/o1/mcp-keys') {
-      const info = { id: 'k2', name: body.name || 'MCP key', hint: 'wxyz', createdBy: 'Ann', createdAt: '2026-11-30T00:00:00.000Z' };
+      const info = { id: 'k2', name: body.name || 'MCP key', hint: 'wxyz', createdBy: 'Ann', createdAt: '2026-11-30T00:00:00.000Z', adminTools: !!body.adminTools };
       keys = [info, ...keys];
       return json({ key: 'ffk_secretsecretwxyz', info }, 201);
     }
@@ -39,7 +39,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const mount = (all = false) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RawMcp org={org} all={all} /></QueryClientProvider>);
+const mount = (all = false, role: WorkspaceDTO['role'] = 'owner') => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RawMcp org={{ ...org, role }} all={all} /></QueryClientProvider>);
 
 describe('Raw MCP connect', () => {
   it('shows the address and the keys, never a key itself', async () => {
@@ -60,7 +60,7 @@ describe('Raw MCP connect', () => {
     expect((await screen.findByTestId('raw-mcp-key')).textContent).toBe('ffk_secretsecretwxyz');
     expect(screen.getByTestId('raw-mcp-claude').textContent).toBe('claude mcp add --transport http freeflow https://app.test/mcp --header "Authorization: Bearer ffk_secretsecretwxyz"');
     expect(screen.getByTestId('raw-mcp-codex').textContent).toBe('export FREEFLOW_MCP_KEY=ffk_secretsecretwxyz\ncodex mcp add freeflow --url https://app.test/mcp --bearer-token-env-var FREEFLOW_MCP_KEY');
-    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ name: 'CI runner' });
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ name: 'CI runner', adminTools: false });
     await screen.findByTestId('raw-mcp-key-k2');
     fireEvent.click(screen.getByTestId('raw-mcp-dismiss'));
     expect(screen.queryByTestId('raw-mcp-key')).toBeNull();
@@ -85,5 +85,19 @@ describe('Raw MCP connect', () => {
     mount(true);
     expect((await screen.findByTestId('raw-mcp-key-k9')).textContent).toContain('by Bob');
     expect(screen.getByTestId('card-raw-mcp').textContent).toContain("every member's keys");
+  });
+
+  it('offers the admin tools to an owner or admin only, and marks such a key', async () => {
+    mount(false, 'member');
+    await screen.findByTestId('raw-mcp-key-k1');
+    expect(screen.queryByTestId('raw-mcp-admin-tools')).toBeNull();
+    cleanup();
+    mount(false, 'admin');
+    await screen.findByTestId('raw-mcp-key-k1');
+    fireEvent.click(screen.getByTestId('raw-mcp-admin-tools'));
+    fireEvent.click(screen.getByTestId('raw-mcp-generate'));
+    await screen.findByTestId('raw-mcp-admin-badge-k2');
+    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({ name: '', adminTools: true });
+    expect((screen.getByTestId('raw-mcp-admin-tools') as HTMLInputElement).checked).toBe(false);
   });
 });

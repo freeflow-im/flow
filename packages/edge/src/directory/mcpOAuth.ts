@@ -118,16 +118,16 @@ export interface AgentChoice { as: 'personal' | 'existing'; agentId?: string }
  * the client acts through (agents.md §1); null for a connection made before agents had kinds and not yet placed.
  * For a personal agent `userId` is the sponsor and `agentId` the caller context's `via`; for a shared agent `userId` is
  * the agent itself and `sponsorAccountId` the account of the person whose client it is, the turn's `invokedBy`. */
-export interface McpCaller { userId: string; email: string; orgId: string; accountId: string | null; scope: string; agentId: string | null; agentMode: AgentMode | null; sponsorAccountId: string | null }
+export interface McpCaller { userId: string; email: string; orgId: string; accountId: string | null; scope: string; agentId: string | null; agentMode: AgentMode | null; sponsorAccountId: string | null; /** A static MCP key, not an OAuth token: the person acts with no agent. */ mcpKey?: boolean }
 /** A failure is a 401 unless it carries a status (403 for an inactive account). */
 export type McpAuth = { ok: true; caller: McpCaller } | { ok: false; reason: string; description: string; status?: number };
 
 /** A static MCP key as Connect an agent and Admin › Agents list it: never the key itself, which is shown once when it is made. */
-export interface McpKeyDTO { id: string; name: string; hint: string; createdBy: string; createdAt: string; lastUsedAt?: string }
+export interface McpKeyDTO { id: string; name: string; hint: string; createdBy: string; createdAt: string; lastUsedAt?: string; /** It may use the admin tools (an owner's or admin's key, ticked when made). */ adminTools: boolean }
 
 /** Every static key starts so, which tells /mcp to look it up among the keys rather than the OAuth tokens. */
 export const MCP_KEY_PREFIX = 'ffk_';
-/** What a static key may do: every app scope, but never the admin tools (those go to an agent acting as an admin, agents.md §1.4). */
+/** What a static key may do: every app scope; the admin tools only when an owner or admin ticks them (agents.md §1.4). */
 export const MCP_KEY_SCOPE = (): string => MCP_SCOPES.filter((s) => s !== ADMIN_TOOLS_SCOPE).join(' ');
 const MAX_KEYS = 50;
 
@@ -692,7 +692,7 @@ export class McpOAuth {
     this.requireMember(userId, orgId);
     if (all && !this.isAdmin(userId, orgId)) throw new OAuthError('forbidden', "Only an owner or admin can see every member's MCP keys.", 403);
     return this.rows(
-      `SELECT k.id, k.name, k.hint, k.created_at, k.last_used_at, COALESCE(u.display_name, u.email, '') AS by FROM mcp_keys k
+      `SELECT k.id, k.name, k.hint, k.scope, k.created_at, k.last_used_at, COALESCE(u.display_name, u.email, '') AS by FROM mcp_keys k
        LEFT JOIN users u ON u.id = k.user_id WHERE k.org_id = ? AND (? = 1 OR k.user_id = ?) ORDER BY k.created_at DESC`,
       orgId, all ? 1 : 0, userId,
     ).map((r) => ({
@@ -702,18 +702,21 @@ export class McpOAuth {
       createdBy: r.by as string,
       createdAt: iso(r.created_at as number),
       ...(r.last_used_at ? { lastUsedAt: iso(r.last_used_at as number) } : {}),
+      adminTools: (r.scope as string).split(' ').includes(ADMIN_TOOLS_SCOPE),
     }));
   }
 
-  /** Makes a key acting as the person; the answer is the only time the key itself is seen. */
-  createKey(userId: string, orgId: string, name: string): { key: string; info: McpKeyDTO } {
+  /** Makes a key acting as the person, with the admin tools if asked (owners and admins only); the answer is the only time
+   * the key itself is seen. */
+  createKey(userId: string, orgId: string, name: string, adminTools = false): { key: string; info: McpKeyDTO } {
     this.requireMember(userId, orgId);
+    if (adminTools && !this.isAdmin(userId, orgId)) throw new OAuthError('forbidden', 'Only an owner or admin can give a key the admin tools.', 403);
     const clean = (name ?? '').trim().slice(0, 80) || 'MCP key';
     const count = (this.one('SELECT COUNT(*) AS n FROM mcp_keys WHERE org_id = ? AND user_id = ?', orgId, userId)?.n as number) ?? 0;
     if (count >= MAX_KEYS) throw new OAuthError('too_many_keys', `You can have at most ${MAX_KEYS} MCP keys here. Delete one first.`, 400);
     const key = MCP_KEY_PREFIX + newToken();
     const id = randomUUID();
-    this.sql.exec('INSERT INTO mcp_keys (id, hash, org_id, user_id, name, hint, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', id, sha(key), orgId, userId, clean, key.slice(-4), Date.now());
+    this.sql.exec('INSERT INTO mcp_keys (id, hash, org_id, user_id, name, hint, scope, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id, sha(key), orgId, userId, clean, key.slice(-4), adminTools ? `${MCP_KEY_SCOPE()} ${ADMIN_TOOLS_SCOPE}` : MCP_KEY_SCOPE(), Date.now());
     return { key, info: this.listKeys(userId, orgId).find((k) => k.id === id)! };
   }
 
@@ -728,7 +731,7 @@ export class McpOAuth {
 
   /** A static key on /mcp: it acts as the member who made it, with their permissions, while they still are one. */
   private authenticateKey(raw: string): McpAuth {
-    const row = this.one('SELECT id, org_id, user_id, last_used_at FROM mcp_keys WHERE hash = ?', sha(raw));
+    const row = this.one('SELECT id, org_id, user_id, scope, last_used_at FROM mcp_keys WHERE hash = ?', sha(raw));
     if (!row) return { ok: false, reason: 'unknown_key', description: 'This MCP key is not known here; it may have been deleted. Generate a new one (Admin › Connect an agent).' };
     const userId = row.user_id as string;
     const orgId = row.org_id as string;
@@ -739,9 +742,10 @@ export class McpOAuth {
     const refused = accountGate({ state: account.state as AccountState });
     if (refused) return { ok: false, reason: refused.code, description: refused.message, status: refused.statusCode };
     const now = Date.now();
+    // The admin tools are offered only while the person is still an owner or admin, checked on every request (mcp/contexts.ts).
     // Written at most once a minute, so a busy client does not write on every call.
     if (!row.last_used_at || now - (row.last_used_at as number) > 60_000) this.sql.exec('UPDATE mcp_keys SET last_used_at = ? WHERE id = ?', now, row.id);
-    return { ok: true, caller: { userId, email, orgId, accountId: account.id as string, scope: MCP_KEY_SCOPE(), agentId: null, agentMode: null, sponsorAccountId: null } };
+    return { ok: true, caller: { userId, email, orgId, accountId: account.id as string, scope: row.scope as string, agentId: null, agentMode: null, sponsorAccountId: null, mcpKey: true } };
   }
 
   private purge(): void {

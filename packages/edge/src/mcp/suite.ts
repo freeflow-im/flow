@@ -35,6 +35,8 @@ export interface McpRequestCaller {
   invokedBy?: string | null;
   /** The agent's kind (agents.md §1): null for a connection made before agents had kinds, which has no agent. */
   agentMode?: 'personal' | 'shared' | null;
+  /** A static MCP key (Connect an agent): the person acts with no agent. */
+  mcpKey?: boolean;
   scope: string;
   /** The MCP path asked for: /mcp, or a version of it (/mcp/v2). */
   endpoint: string;

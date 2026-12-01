@@ -23,7 +23,8 @@ export interface AdminToolContext {
 }
 
 /** Who the admin tools act as: the person (an owner or admin), and the agent of theirs they act through. */
-export interface AdminActAs { userId: string; via: string }
+/** `via`: the agent the person acts through; null for a static MCP key, where the person acts directly. */
+export interface AdminActAs { userId: string; via: string | null }
 
 /** A request to this Worker's own routes, in this isolate, acting as `actAs` (routes/auth.ts resolveCaller reads it). */
 export type AdminWorkerFetch = (req: Request, actAs: AdminActAs) => Promise<Response>;

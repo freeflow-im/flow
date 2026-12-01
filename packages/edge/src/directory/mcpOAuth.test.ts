@@ -378,6 +378,16 @@ describe('MCP OAuth in the directory', () => {
     expect(oauth.deleteKey('u1', 'orgA', theirs.info.id)).toBe(true);
     expect(oauth.authenticate(ISSUER, `Bearer ${theirs.key}`)).toMatchObject({ ok: false, reason: 'unknown_key' });
 
+    // The admin tools: only an owner or admin may tick them, and only their key carries the scope.
+    expect(info.adminTools).toBe(false);
+    expect(() => oauth.createKey('u2', 'orgA', 'sneaky', true)).toThrow(/owner or admin/);
+    const admins = oauth.createKey('u1', 'orgA', 'ops', true);
+    expect(admins.info.adminTools).toBe(true);
+    const asAdmin = oauth.authenticate(ISSUER, `Bearer ${admins.key}`);
+    expect(asAdmin.ok && asAdmin.caller.scope.split(' ')).toContain('admin:tools');
+    expect(asAdmin).toMatchObject({ ok: true, caller: { mcpKey: true, agentId: null } });
+    oauth.deleteKey('u1', 'orgA', admins.info.id);
+
     // Leaving the organization stops a key.
     sql.exec("UPDATE accounts SET state = 'removed' WHERE id = 'acc-u1-orgA'");
     expect(oauth.authenticate(ISSUER, `Bearer ${key}`)).toMatchObject({ ok: false, reason: 'not_a_member' });
