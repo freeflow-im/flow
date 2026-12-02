@@ -229,6 +229,11 @@ export const calendarApi = {
 /** Leaves for Google's consent page; it comes back to this page with `?connected=<id>` or `?error=<code>`. */
 /** Where a Google account chooses which calendars it shares (others' calendars are off there by default; Birthdays never). */
 export const GOOGLE_SYNC_SETTINGS = 'https://calendar.google.com/calendar/syncselect';
+/**
+ * Whether a Google account reads Google Calendar's API (connected since 2026-12-01: the person's main calendar only), not
+ * Google's CalDAV endpoint (earlier connections, until they reconnect: the calendars ticked in Sync settings).
+ */
+export const isGoogleApiAccount = (a: Pick<CalendarAccount, 'kind' | 'server'>) => a.kind === 'google' && !!a.server?.url.startsWith('https://www.googleapis.com/calendar/v3/');
 
 export async function connectGoogle(email?: string): Promise<void> {
   window.location.assign(await calendarApi.googleStart(`${window.location.origin}${import.meta.env.BASE_URL}`, email));

@@ -1,4 +1,4 @@
-// Google Calendar through its CalDAV endpoint with an OAuth credential (docs/specs/calendar.md §2.2, ruled 2026-11-04):
+// Google Calendar with an OAuth credential (docs/specs/calendar.md §2.2, ruled 2026-11-04; REST driver §13, 2026-12-01):
 // the authorization-code flow's pieces (the state, the consent URL, the code exchange, the refresh), with no route or
 // object in them so they test alone. routes/calendar.ts runs the flow; the Calendar object holds the refresh token
 // (sealed with FLOW_DATA_KEY, as a password is) and refreshes access tokens as the driver needs them.
@@ -10,8 +10,15 @@ export const GOOGLE_CALDAV = 'https://apidata.googleusercontent.com/caldav/v2/';
 export const googlePrincipal = (email: string) => `${GOOGLE_CALDAV}${encodeURIComponent(email)}/user`;
 export const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
-/** The calendar (read and write), and who the person is (the id_token's email). Google calls the first sensitive. */
-export const GOOGLE_SCOPE = 'openid email https://www.googleapis.com/auth/calendar';
+/**
+ * The events of the person's calendars (read and write), and who the person is (the id_token's email). `calendar.events`
+ * is the sensitive scope approved for the OAuth project; the full `calendar` scope Google's CalDAV endpoint needs is not,
+ * so asking for it showed "Google hasn't verified this app" (2026-12-01). Accounts on the REST driver need only this.
+ */
+export const CALENDAR_EVENTS_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
+export const GOOGLE_SCOPE = `openid email ${CALENDAR_EVENTS_SCOPE}`;
+/** Whether a grant's scopes reach the calendar's events (`calendar.events`, or the full `calendar` of an earlier grant). */
+export const grantsEvents = (scope: string) => scope.split(' ').some((s) => s === CALENDAR_EVENTS_SCOPE || s === 'https://www.googleapis.com/auth/calendar');
 /** How long a consent may take, from start to callback. */
 export const STATE_TTL_MS = 10 * 60_000;
 

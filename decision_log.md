@@ -2304,3 +2304,10 @@ one-recipient MCP correction).
 - **Newsletters go through Cloudflare Email Service** (operator ruling), from FreeFlow's address with the From name the
   sender chooses and Reply-To the sender. Owners and admins send, since the email reaches people outside the
   organization in its name.
+
+## 2026-12-01 — Google Calendar through the REST API with `calendar.events` (`docs/specs/calendar.md` §13)
+
+- **Google Calendar reads and writes through Calendar API v3, not Google's CalDAV endpoint** (Scott). CalDAV needs the full
+  `calendar` scope, which the OAuth project is not verified for ("Google hasn't verified this app"); `calendar.events` is.
+- **Accepted cost: a Google account shows its primary calendar only**, since `calendar.events` cannot list calendars.
+  Accounts connected through CalDAV keep it until they reconnect.

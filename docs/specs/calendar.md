@@ -666,3 +666,30 @@ What `platform.md` §3.5 and phase 4 item 2 describe, as built: iTIP between Cal
   guest by mail, their REPLY applied, an outside REQUEST onto the native calendar).
 - **Not here**: COUNTER, REFRESH, DECLINECOUNTER and delegation; a REQUEST that resets answers when the time moves (answers are
   kept); the organizer re-sending the attendee list after a REPLY.
+
+## 13. As built: Google Calendar through its REST API (2026-12-01)
+
+- **Why**: Google's CalDAV endpoint needs the full `https://www.googleapis.com/auth/calendar` scope. The OAuth project
+  (`eco-sector-439820-u0`) is verified with `calendar.events` only, so asking for the full scope showed "Google hasn't
+  verified this app" and spent the 100-user cap. The consent now asks for `openid email
+  https://www.googleapis.com/auth/calendar.events` (`google.ts` `GOOGLE_SCOPE`); the callback accepts that or the full scope
+  (an earlier grant, `include_granted_scopes`), else `scope_denied`.
+- **The driver** (`drivers/googleRest.ts`, the same `Driver` as CalDAV): Calendar API v3. The store keeps iCalendar, so the
+  driver turns Google's event JSON into iCalendar and back:
+  - an object is one iCalUID (the series or plain event and its exceptions, which the API lists apart); its href is
+    `<calendar>/<uid>.ics`, as `hrefIn` names a new one; its etag the event's etag, or a hash of the series' etags. A
+    cancelled occurrence is an EXDATE on the series; times keep their zone (TZID, no VTIMEZONE, as Google's CalDAV gave).
+  - `calendar.events` cannot list calendars: an account has its **primary calendar only**, named by the events list
+    (`summary`, `timeZone`, `accessRole`). Other calendars, and calendars shared with the person, are not shown.
+  - sync: a full listing ends with a `nextSyncToken`; a delta names the iCalUIDs that changed, fetched again whole. A 410, a
+    deleted event without its iCalUID, or more than 40 changed series falls back to the full listing.
+  - writes: insert with the iCalUID, or patch only the fields that changed (an attendee's RSVP sends only `attendees`), with
+    `If-Match`; a changed occurrence patches its instance; `sendUpdates=all` (Google schedules). Free/busy: none (needs
+    another scope).
+- **Old accounts**: a Google account made on CalDAV (its server URL is the CalDAV principal) keeps that driver, since its
+  token has the full scope. Reconnect moves it to REST (its CalDAV calendars go, its primary calendar comes). The web
+  client tells them apart by the server URL and shows each its own note.
+- **The Google Cloud console**: the Google Calendar API (`calendar-json.googleapis.com`) must be enabled (it is, 2026-12-01);
+  a 403 `accessNotConfigured` says so. The CalDAV API is needed only while CalDAV accounts remain.
+- **Tests**: `drivers/googleRest.test.ts` against a fake API (conversion both ways, full and delta sync, create, RSVP,
+  one occurrence moved and skipped, delete, token refresh, the 403).

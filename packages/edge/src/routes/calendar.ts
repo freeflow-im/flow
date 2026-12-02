@@ -5,7 +5,7 @@
 // request logs one timing line here, not in the object (as Mail's: a line logged in an object reaches `wrangler tail` late).
 import { Hono, type Context } from 'hono';
 import type { Calendar, GoogleGrant } from '../calendar/object';
-import { consentUrl, exchangeCode, openState, returnUrl, sealState, type GoogleClient, type Tokens } from '../calendar/google';
+import { consentUrl, exchangeCode, grantsEvents, openState, returnUrl, sealState, type GoogleClient, type Tokens } from '../calendar/google';
 import { TIMING_HEADER, lookupProvider, timingLine } from '../calendar/rules';
 import { dohResolver } from '../directory/dns';
 import { parseParts, rayOf, requestRecord, serverTiming } from '../perf';
@@ -75,7 +75,7 @@ export async function googleCallback(query: { code?: string; state?: string; err
   if (!client || !query.code) return withParam(state.returnTo, 'error', client ? 'access_denied' : 'google_disabled');
   try {
     const tokens = await deps.exchange(query.code, client, redirectUri(env, url));
-    if (!tokens.scope.split(' ').includes('https://www.googleapis.com/auth/calendar')) return withParam(state.returnTo, 'error', 'scope_denied');
+    if (!grantsEvents(tokens.scope)) return withParam(state.returnTo, 'error', 'scope_denied');
     if (!tokens.refreshToken || !tokens.idToken) return withParam(state.returnTo, 'error', 'no_refresh_token');
     const who = await deps.profile(tokens.idToken, client.clientId);
     const { id } = await deps.connect({ accountId: state.accountId, userId: state.userId }, { email: who.email, displayName: who.name ?? '', refreshToken: tokens.refreshToken, accessToken: tokens.accessToken, expiresAt: tokens.expiresAt });

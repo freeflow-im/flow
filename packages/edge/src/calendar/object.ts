@@ -25,7 +25,8 @@ import { Hono, type Context } from 'hono';
 import { ApiError } from '../errors';
 import { decryptBlob, encryptBlob } from '../org/crypto/index';
 import { CalDav, type Credential, type Discovery, type Driver, type Interval, type RemoteCalendar } from './drivers/caldav';
-import { googlePrincipal, refreshAccess, type GoogleClient } from './google';
+import { refreshAccess, type GoogleClient } from './google';
+import { GOOGLE_API, GoogleRest, isGoogleRest } from './drivers/googleRest';
 import { DAY_MS, deleteFromEvent, editEvent, itipReply, itipRequest, newEvent, organizerOf, parseInstant, parseRid, respondTo, type Fields, type Scope, type WriteContext } from './ical';
 import { ACCOUNT_PARAM, ITIP_METHODS, acceptCancel, acceptReply, acceptRequest, attendeeAddresses, decide, markAccounts, platformAttendees, summaryOf, type ItipMethodIn, type ResolvedAttendee } from './itip';
 import type { CalendarMail } from './imip';
@@ -456,9 +457,18 @@ export class Calendar extends DurableObject<CalendarEnv> {
       refresh,
     };
   }
+  /**
+   * An account's driver. A Google account connected since the REST driver (its server URL is the API's) uses it; one
+   * connected before keeps Google's CalDAV endpoint until it reconnects (its token has the full `calendar` scope).
+   */
   private driverOf(r: AccountRow): Driver {
     const s = this.serverOf(r);
+    if (r.kind === 'google' && isGoogleRest(s.url)) return this.googleRest(r.email, this.credentialOf(r));
     return this.driver(s.home || s.url, this.credentialOf(r));
+  }
+  private googleRest(email: string, credential: Credential): Driver {
+    if (credential.kind !== 'bearer') throw calendarError(500, 'server_error', 'A Google account needs an access token');
+    return new GoogleRest({ email, credential, onTime: (ms) => { const t = timing.getStore(); if (t) t.server += ms; } });
   }
 
   /** The Directory's fixed window, per person here since the object is theirs. True when the attempt is allowed. */
@@ -588,21 +598,21 @@ export class Calendar extends DurableObject<CalendarEnv> {
 
   /**
    * A Google account from the OAuth callback (routes/calendar.ts, the person's own object by the state's user id): made,
-   * or, for an address already connected, its refresh token replaced (a reconnect). The principal is Google's CalDAV one
-   * for the address; discovery and the first sync run as for any account. Returns its id.
+   * or, for an address already connected, its refresh token replaced (a reconnect, which also moves an account made on
+   * Google's CalDAV endpoint to the REST driver: its CalDAV calendars go, its primary calendar comes). The driver is REST; discovery and the first sync run as for any account. Returns its id.
    */
   async connectGoogle(g: GoogleGrant, owner: { accountId: string; userId: string }): Promise<{ id: string }> {
     const wrong = ownerMismatch(this.store, { account: { id: owner.accountId, principalId: owner.userId } as CallerContext['account'], user: null }, 'the Calendar');
     if (wrong) throw calendarError(500, 'wrong_account', wrong);
     this.accountId = owner.accountId;
     const email = g.email.toLowerCase();
-    const url = googlePrincipal(email);
+    const url = GOOGLE_API;
     const existing = this.accountRows().find((a) => a.kind === 'google' && a.email.toLowerCase() === email);
     const id = existing?.id ?? crypto.randomUUID();
     this.access.set(id, { token: g.accessToken, exp: g.expiresAt });
     const sealed = encryptBlob(Buffer.from(g.refreshToken, 'utf8'));
     const pending: AccountRow = { id, kind: 'google', email, display_name: g.displayName || email.split('@')[0], server: JSON.stringify({ url, username: email, principal: url, home: '', addresses: [], outbox: null }), secret: new Uint8Array(sealed.blob).buffer, key_id: sealed.encKeyId, status: 'ok', status_message: null, created_at: Date.now(), calendars_at: 0 };
-    const d = this.driver(url, this.credentialOf(pending));
+    const d = this.googleRest(email, this.credentialOf(pending));
     const found = await d.discover();
     const calendars = await d.calendars(found.home, found.principal);
     const server: ServerState = { url, username: email, principal: found.principal, home: found.home, addresses: [...new Set([email, ...found.addresses])], outbox: null };

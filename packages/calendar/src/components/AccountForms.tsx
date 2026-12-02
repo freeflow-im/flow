@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react';
 import { CalendarAccountForm, type CalendarLinkApi } from '@flow/suite-bar/link-accounts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, ExternalLink, Loader2, RefreshCw, Trash2 } from 'lucide-react';
-import { CalendarApiError, GOOGLE_SYNC_SETTINGS, calendarApi, connectGoogle, type CalendarAccount, type CalendarInfo } from '../api';
+import { CalendarApiError, GOOGLE_SYNC_SETTINGS, calendarApi, connectGoogle, isGoogleApiAccount, type CalendarAccount, type CalendarInfo } from '../api';
 import { keys, useAddAccount } from '../hooks/calendar';
 import { cn } from '../lib/utils';
 import type { ConnectKind } from './ConnectCalendar';
@@ -148,11 +148,15 @@ function AccountEditor({ account, focusPassword, onRemoved }: { account: Calenda
         <div className="flex flex-wrap items-center gap-3 text-[14px] text-muted">
           <span className="min-w-0 flex-1">Connected by signing in with Google. If Google stops giving FreeFlow access, sign in again.</span>
           <Button type="button" variant={account.status === 'auth_failed' ? 'default' : 'outline'} size="sm" onClick={() => void connectGoogle(account.email)}>Reconnect</Button>
-          <p className="w-full text-[13px] leading-relaxed">
-            Google shares only the calendars ticked in its{' '}
-            <a href={GOOGLE_SYNC_SETTINGS} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline">Sync settings <ExternalLink className="size-3" /></a>
-            . Calendars shared with you (a work calendar, say) are off there until you tick them; Birthdays is never shared. Then use Refresh calendars below.
-          </p>
+          {isGoogleApiAccount(account) ? (
+            <p className="w-full text-[13px] leading-relaxed">FreeFlow shows your main Google calendar. Other calendars in your Google account, and calendars shared with you, are not shown.</p>
+          ) : (
+            <p className="w-full text-[13px] leading-relaxed">
+              Google shares only the calendars ticked in its{' '}
+              <a href={GOOGLE_SYNC_SETTINGS} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline">Sync settings <ExternalLink className="size-3" /></a>
+              . Calendars shared with you (a work calendar, say) are off there until you tick them; Birthdays is never shared. Then use Refresh calendars below.
+            </p>
+          )}
         </div>
       ) : (<>
       <Field label={account.status === 'auth_failed' ? 'Password (enter it again)' : 'New password'} htmlFor="edit-password" hint={<PasswordHint name={null} url={null} />}>
