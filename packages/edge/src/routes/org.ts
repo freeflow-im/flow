@@ -11,12 +11,16 @@ import { directory, resolveCaller, type AuthEnv } from './auth';
 import { publishPlatformDomain, type PlatformDnsEnv } from '../directory/providers/cloudflareDns';
 import { organizationDomain } from '../directory/addresses';
 import { hostedMailEnabled, mailProviderFor, type MailProviderEnv } from '../mailprovider/index';
+import { calendarClient } from '../calendar/google';
 
 export interface OrgRouteEnv extends AuthEnv, PlatformDnsEnv, MailProviderEnv {
   BLOBS: R2Bucket;
   /** Signs and checks public picture links (avatarLinks.ts). */
   FLOW_DATA_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_CALENDAR_CLIENT_ID?: string;
+  GOOGLE_CALENDAR_CLIENT_SECRET?: string;
   APPLE_AUDIENCE?: string;
   FLOW_SERVER_NAME?: string;
   FLOW_MAX_FILE_BYTES?: string;
@@ -103,6 +107,8 @@ orgRoutes.get('/v1/config', (c) => {
   return c.json({
     google: !!c.env.GOOGLE_CLIENT_ID,
     googleClientId: c.env.GOOGLE_CLIENT_ID ?? null,
+    // Google Calendar can connect: its own client (calendar.md §13.4) or sign-in's, with its secret.
+    googleCalendar: !!calendarClient(c.env),
     apple: !!c.env.APPLE_AUDIENCE,
     maxFileBytes: Number(c.env.FLOW_MAX_FILE_BYTES ?? 100 * 1024 * 1024),
     // Huddles were LiveKit calls; they are Meet rooms now (docs/specs/meetings.md phase 2), which clients find by `meet`.
