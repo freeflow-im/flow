@@ -26,7 +26,7 @@ import { ApiError } from '../errors';
 import { decryptBlob, encryptBlob } from '../org/crypto/index';
 import { CalDav, type Credential, type Discovery, type Driver, type Interval, type RemoteCalendar } from './drivers/caldav';
 import { refreshAccess, type GoogleClient } from './google';
-import { GOOGLE_API, GoogleRest, isGoogleRest } from './drivers/googleRest';
+import { GOOGLE_API, GoogleRest, googleCalendarHref, googleCalendarIdOf, isGoogleRest } from './drivers/googleRest';
 import { DAY_MS, deleteFromEvent, editEvent, itipReply, itipRequest, newEvent, organizerOf, parseInstant, parseRid, respondTo, type Fields, type Scope, type WriteContext } from './ical';
 import { ACCOUNT_PARAM, ITIP_METHODS, acceptCancel, acceptReply, acceptRequest, attendeeAddresses, decide, markAccounts, platformAttendees, summaryOf, type ItipMethodIn, type ResolvedAttendee } from './itip';
 import type { CalendarMail } from './imip';
@@ -118,8 +118,9 @@ interface AccountRow {
   id: string; kind: string; email: string; display_name: string; server: string; secret: ArrayBuffer; key_id: string;
   status: string; status_message: string | null; created_at: number; calendars_at: number;
 }
-interface ServerState { url: string; username: string; principal: string; home: string; addresses: string[]; outbox: string | null }
-export interface CalendarAccount { id: string; kind: 'caldav' | 'google' | 'native'; email: string; displayName: string; server?: { url: string; username: string }; status: 'ok' | 'auth_failed' | 'connect_failed'; statusMessage?: string }
+/** `googleCalendars`: a Google REST account's calendars added by id, beside its primary one (calendar.md §13). */
+interface ServerState { url: string; username: string; principal: string; home: string; addresses: string[]; outbox: string | null; googleCalendars?: string[] }
+export interface CalendarAccount { id: string; kind: 'caldav' | 'google' | 'native'; email: string; displayName: string; server?: { url: string; username: string }; status: 'ok' | 'auth_failed' | 'connect_failed'; statusMessage?: string; googleCalendars?: { id: string; name: string | null }[] }
 export interface CalendarInfo { id: string; accountId: string; name: string; color: string; timezone: string | null; role: 'owner' | 'writer' | 'reader'; hidden: boolean; isDefault: boolean; syncedAt: string | null }
 
 /** Where a request's time went, for its log line: talking to calendar servers; and whose request it is (an event's actor). */
@@ -416,7 +417,7 @@ export class Calendar extends DurableObject<CalendarEnv> {
   }
   private toAccount(r: AccountRow): CalendarAccount {
     const s = this.serverOf(r);
-    return { id: r.id, kind: r.kind as CalendarAccount['kind'], email: r.email, displayName: r.display_name, ...(r.kind === 'native' ? {} : { server: { url: s.url, username: s.username } }), status: r.status as CalendarAccount['status'], ...(r.status_message ? { statusMessage: r.status_message } : {}) };
+    return { id: r.id, kind: r.kind as CalendarAccount['kind'], email: r.email, displayName: r.display_name, ...(r.kind === 'native' ? {} : { server: { url: s.url, username: s.username } }), status: r.status as CalendarAccount['status'], ...(r.status_message ? { statusMessage: r.status_message } : {}), ...(r.kind === 'google' && isGoogleRest(s.url) ? { googleCalendars: (s.googleCalendars ?? []).map((id) => ({ id, name: this.store.calendarsOf(r.id).find((c) => c.href === googleCalendarHref(id))?.name ?? null })) } : {}) };
   }
   private password(r: AccountRow): string { return decryptBlob(Buffer.from(r.secret), r.key_id).toString('utf8'); }
   private setStatus(id: string, status: CalendarAccount['status'], message: string | null): void {
@@ -463,12 +464,19 @@ export class Calendar extends DurableObject<CalendarEnv> {
    */
   private driverOf(r: AccountRow): Driver {
     const s = this.serverOf(r);
-    if (r.kind === 'google' && isGoogleRest(s.url)) return this.googleRest(r.email, this.credentialOf(r));
+    if (r.kind === 'google' && isGoogleRest(s.url)) return this.googleRest(r.email, this.credentialOf(r), s.googleCalendars);
     return this.driver(s.home || s.url, this.credentialOf(r));
   }
-  private googleRest(email: string, credential: Credential): Driver {
+  private googleRest(email: string, credential: Credential, calendarIds?: string[]): GoogleRest {
     if (credential.kind !== 'bearer') throw calendarError(500, 'server_error', 'A Google account needs an access token');
-    return new GoogleRest({ email, credential, onTime: (ms) => { const t = timing.getStore(); if (t) t.server += ms; } });
+    return new GoogleRest({ email, credential, calendarIds, onTime: (ms) => { const t = timing.getStore(); if (t) t.server += ms; } });
+  }
+  /** A Google account on the REST driver, for the routes that add and remove its calendars by id. */
+  private googleRestAccount(id: string): { r: AccountRow; s: ServerState } {
+    const r = this.account(id);
+    const s = this.serverOf(r);
+    if (r.kind !== 'google' || !isGoogleRest(s.url)) throw badRequest('Only a Google account connected with Google Calendar access can add calendars by ID; reconnect it first');
+    return { r, s };
   }
 
   /** The Directory's fixed window, per person here since the object is theirs. True when the attempt is allowed. */
@@ -614,8 +622,10 @@ export class Calendar extends DurableObject<CalendarEnv> {
     const pending: AccountRow = { id, kind: 'google', email, display_name: g.displayName || email.split('@')[0], server: JSON.stringify({ url, username: email, principal: url, home: '', addresses: [], outbox: null }), secret: new Uint8Array(sealed.blob).buffer, key_id: sealed.encKeyId, status: 'ok', status_message: null, created_at: Date.now(), calendars_at: 0 };
     const d = this.googleRest(email, this.credentialOf(pending));
     const found = await d.discover();
-    const calendars = await d.calendars(found.home, found.principal);
-    const server: ServerState = { url, username: email, principal: found.principal, home: found.home, addresses: [...new Set([email, ...found.addresses])], outbox: null };
+    const before = existing ? this.serverOf(existing) : null;
+    const keep = before && isGoogleRest(before.url) ? before.googleCalendars ?? [] : [];
+    const server: ServerState = { url, username: email, principal: found.principal, home: found.home, addresses: [...new Set([email, ...found.addresses])], outbox: null, ...(keep.length ? { googleCalendars: keep } : {}) };
+    const calendars = await this.googleRest(email, this.credentialOf(pending), keep).calendars();
     if (existing) {
       this.sql.exec("UPDATE accounts SET server = ?, secret = ?, key_id = ?, status = 'ok', status_message = NULL WHERE id = ?", JSON.stringify(server), pending.secret, pending.key_id, id);
     } else {
@@ -1487,6 +1497,38 @@ export class Calendar extends DurableObject<CalendarEnv> {
       const deadline = Date.now() + 8_000;
       for (const cal of fresh) { if (Date.now() > deadline) break; await this.syncCalendar(cal.id).catch(() => {}); }
       return c.json({ calendars: this.store.calendarsOf(r.id).map((x) => this.toCalendar(x)), added: fresh.length, removed: [...before].filter((id) => !this.store.calendar(id)).length });
+    });
+
+    // A Google account's calendar added by its id (calendar.md §13: `calendar.events` cannot list them): checked with
+    // Google, kept on the account, listed and synced at once.
+    app.post('/v1/calendar/accounts/:id/google-calendars', async (c) => {
+      const { r, s } = this.googleRestAccount(c.req.param('id'));
+      const b = (await json(c)) as { calendarId?: unknown };
+      const calendarId = typeof b?.calendarId === 'string' ? googleCalendarIdOf(b.calendarId) : null;
+      if (!calendarId) throw badRequest('calendarId: paste the Calendar ID from Google Calendar (Settings → Integrate calendar), such as name@group.calendar.google.com');
+      const have = s.googleCalendars ?? [];
+      if (calendarId.toLowerCase() === r.email.toLowerCase() || have.some((x) => x.toLowerCase() === calendarId.toLowerCase())) throw calendarError(409, 'conflict', 'That calendar is already in FreeFlow');
+      const d = this.googleRest(r.email, this.credentialOf(r), [...have, calendarId]);
+      const added = await d.calendar(calendarId);
+      const next: ServerState = { ...s, googleCalendars: [...have, calendarId] };
+      this.sql.exec('UPDATE accounts SET server = ? WHERE id = ?', JSON.stringify(next), r.id);
+      this.applyCalendars(r.id, await d.calendars());
+      const cal = this.store.calendarsOf(r.id).find((x) => x.href === added.href);
+      if (cal) await this.syncCalendar(cal.id).catch(() => {});
+      return c.json({ account: this.toAccount(this.account(r.id)), calendars: this.store.calendarsOf(r.id).map((x) => this.toCalendar(x)) }, 201);
+    });
+
+    app.delete('/v1/calendar/accounts/:id/google-calendars/:calendarId', (c) => {
+      const { r, s } = this.googleRestAccount(c.req.param('id'));
+      const calendarId = decodeURIComponent(c.req.param('calendarId'));
+      const have = s.googleCalendars ?? [];
+      const next = have.filter((x) => x.toLowerCase() !== calendarId.toLowerCase());
+      if (next.length === have.length) throw notFound('That calendar was not added to this account');
+      this.sql.exec('UPDATE accounts SET server = ? WHERE id = ?', JSON.stringify({ ...s, googleCalendars: next }), r.id);
+      const href = googleCalendarHref(calendarId);
+      for (const cal of this.store.calendarsOf(r.id)) if (cal.href === href) this.store.forgetCalendar(cal.id);
+      this.store.ensureDefault();
+      return c.json({ account: this.toAccount(this.account(r.id)), calendars: this.store.calendarsOf(r.id).map((x) => this.toCalendar(x)) });
     });
 
     app.delete('/v1/calendar/accounts/:id', (c) => {

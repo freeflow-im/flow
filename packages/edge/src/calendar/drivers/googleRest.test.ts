@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../errors';
 import { deleteFromEvent, editEvent, newEvent, parseObject, respondTo, type WriteContext } from '../ical';
-import { GoogleRest, googleCalendarHref, groupEvents, groupToIcs, objectHref, type GEvent } from './googleRest';
+import { GoogleRest, googleCalendarHref, googleCalendarIdOf, groupEvents, groupToIcs, objectHref, type GEvent } from './googleRest';
 
 const ME = 'ann@gmail.com';
 const CAL = googleCalendarHref(ME);
@@ -248,5 +248,39 @@ describe('the Google REST driver, against a fake API', () => {
     const err = await d.discover().catch((e: ApiError) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).message).toContain('Google Calendar API must be enabled');
+  });
+});
+
+describe('Google calendars added by ID', () => {
+  it('reads an ID from what a person pastes: the ID, an embed link, an add link, an iCal address', () => {
+    const id = 'abc123@group.calendar.google.com';
+    expect(googleCalendarIdOf(`  ${id} `)).toBe(id);
+    expect(googleCalendarIdOf(`https://calendar.google.com/calendar/embed?src=${encodeURIComponent(id)}&ctz=America%2FLos_Angeles`)).toBe(id);
+    expect(googleCalendarIdOf(`https://calendar.google.com/calendar/u/0?cid=${Buffer.from(id).toString('base64').replace(/=+$/, '')}`)).toBe(id);
+    expect(googleCalendarIdOf(`https://calendar.google.com/calendar/ical/${encodeURIComponent(id)}/public/basic.ics`)).toBe(id);
+    expect(googleCalendarIdOf('en.usa#holiday@group.v.calendar.google.com')).toBe('en.usa#holiday@group.v.calendar.google.com');
+    for (const bad of ['', 'just words', 'https://example.com/', 'a b@c.d']) expect(googleCalendarIdOf(bad)).toBeNull();
+  });
+
+  it('lists the main calendar and each added one Google still shows, naming a shared person\'s calendar\'s owner', async () => {
+    const seen: string[] = [];
+    const calendars: Record<string, { summary: string; accessRole: string }> = {
+      [ME]: { summary: ME, accessRole: 'owner' },
+      'ben@example.com': { summary: 'Ben', accessRole: 'writer' },
+      'en.usa#holiday@group.v.calendar.google.com': { summary: 'Holidays in United States', accessRole: 'reader' },
+    };
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      seen.push(url.pathname);
+      const id = decodeURIComponent(/\/calendars\/([^/]+)\/events$/.exec(url.pathname)?.[1] ?? '');
+      const c = calendars[id];
+      return c ? new Response(JSON.stringify({ ...c, timeZone: 'America/Los_Angeles', items: [] }), { status: 200 }) : new Response('{}', { status: 404 });
+    }) as typeof fetch;
+    const d = new GoogleRest({ email: ME, calendarIds: ['ben@example.com', 'en.usa#holiday@group.v.calendar.google.com', 'gone@group.calendar.google.com'], credential: credential().c, fetch: fetchFn });
+    const list = await d.calendars();
+    expect(list.map((c) => [c.name, c.role, c.ownerAddress])).toEqual([[ME, 'owner', null], ['Ben', 'writer', 'ben@example.com'], ['Holidays in United States', 'reader', null]]);
+    expect(list[2].href).toBe(googleCalendarHref('en.usa#holiday@group.v.calendar.google.com'));
+    expect(list[2].href).toContain('en.usa%23holiday%40group.v.calendar.google.com');
+    expect(await codeOf(d.calendar('gone@group.calendar.google.com'))).toBe('not_found');
   });
 });

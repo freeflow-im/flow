@@ -145,8 +145,9 @@ export function createMockApi(empty = false, staleGoogle = false) {
       else {
         account = { id: `google-${Date.now().toString(36)}`, kind: 'google', email, displayName: 'Ann (Google)', server: { url: 'https://www.googleapis.com/calendar/v3/', username: email }, status: 'ok' };
         state.accounts.push(account);
-        state.calendars.push({ id: `${account.id}-primary`, accountId: account.id, name: email, color: '#039be5', timezone: null, role: 'owner', hidden: false, isDefault: false, syncedAt: new Date().toISOString() },
-          { id: `${account.id}-holidays`, accountId: account.id, name: 'Holidays in United States', color: '#0b8043', timezone: null, role: 'reader', hidden: false, isDefault: false, syncedAt: new Date().toISOString() });
+        // On Google Calendar's API an account starts with its main calendar only; others are added by ID.
+        account.googleCalendars = [];
+        state.calendars.push({ id: `${account.id}-primary`, accountId: account.id, name: email, color: '#039be5', timezone: null, role: 'owner', hidden: false, isDefault: false, syncedAt: new Date().toISOString() });
         ensureDefault();
       }
       const back = new URL(q.get('return') ?? 'http://localhost:5186/calendar/');
@@ -165,6 +166,29 @@ export function createMockApi(empty = false, staleGoogle = false) {
       state.calendars.push(...calendars);
       ensureDefault();
       return { status: 201, json: { account, calendars } };
+    }
+    // A Google calendar added by ID: `nope@...` is one Google does not know; anything with an @ is found.
+    if ((m = p.match(/^\/v1\/calendar\/accounts\/([^/]+)\/google-calendars(?:\/([^/]+))?$/))) {
+      const a = state.accounts.find((x) => x.id === m![1]);
+      if (!a?.googleCalendars) throw new HttpError(400, 'bad_request', 'Only a Google account connected with Google Calendar access can add calendars by ID; reconnect it first');
+      if (method === 'POST') {
+        const id = String((body as { calendarId?: string }).calendarId ?? '').trim();
+        if (!/^[^\s/]+@[^\s/]+$/.test(id)) throw new HttpError(400, 'bad_request', 'calendarId: paste the Calendar ID from Google Calendar (Settings → Integrate calendar), such as name@group.calendar.google.com');
+        if (id.startsWith('nope@')) throw new HttpError(404, 'not_found', 'Google has no calendar with that ID that this account can see');
+        if (a.googleCalendars.some((x) => x.id === id)) throw new HttpError(409, 'conflict', 'That calendar is already in FreeFlow');
+        const name = id.includes('holiday') ? 'Holidays in United States' : id.split('@')[0]!;
+        a.googleCalendars.push({ id, name });
+        state.calendars.push({ id: `${a.id}-${a.googleCalendars.length}`, accountId: a.id, name, color: '#0b8043', timezone: null, role: id.includes('holiday') ? 'reader' : 'writer', hidden: false, isDefault: false, syncedAt: new Date().toISOString() });
+        return { status: 201, json: { account: a, calendars: state.calendars.filter((c) => c.accountId === a.id) } };
+      }
+      if (method === 'DELETE') {
+        const id = decodeURIComponent(m[2] ?? '');
+        const gone = a.googleCalendars.find((x) => x.id === id);
+        if (!gone) throw new HttpError(404, 'not_found', 'That calendar was not added to this account');
+        a.googleCalendars = a.googleCalendars.filter((x) => x !== gone);
+        state.calendars = state.calendars.filter((c) => !(c.accountId === a.id && c.name === gone.name));
+        return { status: 200, json: { account: a, calendars: state.calendars.filter((c) => c.accountId === a.id) } };
+      }
     }
     if ((m = p.match(/^\/v1\/calendar\/accounts\/([^/]+)\/refresh$/))) {
       const id = m[1]!;
