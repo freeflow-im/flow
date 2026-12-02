@@ -673,7 +673,8 @@ What `platform.md` §3.5 and phase 4 item 2 describe, as built: iTIP between Cal
   (`eco-sector-439820-u0`) is verified with `calendar.events` only, so asking for the full scope showed "Google hasn't
   verified this app" and spent the 100-user cap. The consent now asks for `openid email
   https://www.googleapis.com/auth/calendar.events` (`google.ts` `GOOGLE_SCOPE`); the callback accepts that or the full scope
-  (an earlier grant, `include_granted_scopes`), else `scope_denied`.
+  (an earlier grant), else `scope_denied`. The consent has no `include_granted_scopes`: with it, Google asked again for
+  the full scope an account had granted before, and the warning came back for that account.
 - **The driver** (`drivers/googleRest.ts`, the same `Driver` as CalDAV): Calendar API v3. The store keeps iCalendar, so the
   driver turns Google's event JSON into iCalendar and back:
   - an object is one iCalUID (the series or plain event and its exceptions, which the API lists apart); its href is

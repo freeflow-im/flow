@@ -49,9 +49,13 @@ export function openState(token: string, now = Date.now()): OAuthState | null {
   }
 }
 
-/** Google's consent page: offline access with `prompt=consent`, so every connection returns a refresh token. */
+/**
+ * Google's consent page: offline access with `prompt=consent`, so every connection returns a refresh token. No
+ * `include_granted_scopes`: with it, Google also asks again for scopes the person granted before (the full `calendar`
+ * scope of a CalDAV connection, unverified), and showed "Google hasn't verified this app" (2026-12-01).
+ */
 export function consentUrl(clientId: string, redirectUri: string, state: string, loginHint?: string): string {
-  const q = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: GOOGLE_SCOPE, access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state });
+  const q = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: GOOGLE_SCOPE, access_type: 'offline', prompt: 'consent', state });
   if (loginHint) q.set('login_hint', loginHint);
   return `${GOOGLE_AUTH}?${q}`;
 }
