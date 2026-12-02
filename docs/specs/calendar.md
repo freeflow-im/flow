@@ -680,8 +680,14 @@ What `platform.md` §3.5 and phase 4 item 2 describe, as built: iTIP between Cal
   - an object is one iCalUID (the series or plain event and its exceptions, which the API lists apart); its href is
     `<calendar>/<uid>.ics`, as `hrefIn` names a new one; its etag the event's etag, or a hash of the series' etags. A
     cancelled occurrence is an EXDATE on the series; times keep their zone (TZID, no VTIMEZONE, as Google's CalDAV gave).
-  - `calendar.events` cannot list calendars: an account has its **primary calendar only**, named by the events list
-    (`summary`, `timeZone`, `accessRole`). Other calendars, and calendars shared with the person, are not shown.
+  - `calendar.events` cannot list calendars: an account has its **primary calendar**, and any other calendar the person
+    **adds by its Calendar ID** (Google Calendar → the calendar's Settings and sharing → Integrate calendar), each named by
+    the events list (`summary`, `timeZone`, `accessRole`). `calendar.events` reads and writes events on any calendar the
+    account can see, given its id. The ids are kept on the account (`server.googleCalendars`), and a reconnect keeps them.
+    `POST /v1/calendar/accounts/:id/google-calendars { calendarId }` checks the id with Google (`not_found` when the account
+    cannot see it), adds and syncs it; it also takes an embed link (`src`), an add link (base64 `cid`) or an iCal address.
+    `DELETE …/google-calendars/:calendarId` removes it. An added calendar Google stops showing (unshared, deleted) is left
+    out of the list until it is back. Another person's calendar (an address id) names them as its owner ("me" on it).
   - sync: a full listing ends with a `nextSyncToken`; a delta names the iCalUIDs that changed, fetched again whole. A 410, a
     deleted event without its iCalUID, or more than 40 changed series falls back to the full listing.
   - writes: insert with the iCalUID, or patch only the fields that changed (an attendee's RSVP sends only `attendees`), with

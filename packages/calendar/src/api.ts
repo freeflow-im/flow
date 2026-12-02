@@ -13,6 +13,8 @@ export interface CalendarAccount {
   server?: { url: string; username: string };
   status: AccountStatus;
   statusMessage?: string;
+  /** A Google account on Google Calendar's API: the calendars added by ID, beside its main one (name null: not reachable now). */
+  googleCalendars?: { id: string; name: string | null }[];
 }
 export interface CalendarInfo {
   id: string;
@@ -198,6 +200,9 @@ export const calendarApi = {
   updateAccount: async (id: string, patch: Partial<Pick<NewAccount, 'displayName' | 'password' | 'server'>>) => (await request<{ account: CalendarAccount }>('PATCH', `/v1/calendar/accounts/${enc(id)}`, patch)).account,
   /** Lists the account's calendars again now (one ticked or added elsewhere since). */
   refreshAccount: (id: string) => request<{ calendars: CalendarInfo[]; added: number; removed: number }>('POST', `/v1/calendar/accounts/${enc(id)}/refresh`),
+  /** Adds one of a Google account's calendars by its ID (or a Google link that carries it). */
+  addGoogleCalendar: (id: string, calendarId: string) => request<{ account: CalendarAccount; calendars: CalendarInfo[] }>('POST', `/v1/calendar/accounts/${enc(id)}/google-calendars`, { calendarId }),
+  removeGoogleCalendar: (id: string, calendarId: string) => request<{ account: CalendarAccount; calendars: CalendarInfo[] }>('DELETE', `/v1/calendar/accounts/${enc(id)}/google-calendars/${enc(calendarId)}`),
   removeAccount: (id: string) => request<{ ok: true }>('DELETE', `/v1/calendar/accounts/${enc(id)}`),
   calendars: async () => (await request<{ calendars: CalendarInfo[] }>('GET', '/v1/calendar/calendars')).calendars,
   updateCalendar: async (id: string, patch: { hidden?: boolean; color?: string | null; isDefault?: true }) => (await request<{ calendar: CalendarInfo }>('PATCH', `/v1/calendar/calendars/${enc(id)}`, patch)).calendar,

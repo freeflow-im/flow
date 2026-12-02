@@ -4,7 +4,7 @@
 import { useState, type ReactNode } from 'react';
 import { CalendarAccountForm, type CalendarLinkApi } from '@flow/suite-bar/link-accounts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, ExternalLink, Loader2, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertCircle, ExternalLink, Loader2, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { CalendarApiError, GOOGLE_SYNC_SETTINGS, calendarApi, connectGoogle, isGoogleApiAccount, type CalendarAccount, type CalendarInfo } from '../api';
 import { keys, useAddAccount } from '../hooks/calendar';
 import { cn } from '../lib/utils';
@@ -97,6 +97,46 @@ export function AccountSettingsDialog({ accounts, initialId, focusPassword, onCl
   );
 }
 
+/**
+ * A Google account's other calendars, added by ID: Google gives FreeFlow its events but not the list of its calendars
+ * (docs/specs/calendar.md §13), so the person names each one.
+ */
+function GoogleCalendarsById({ account }: { account: CalendarAccount }) {
+  const qc = useQueryClient();
+  const [value, setValue] = useState('');
+  const settle = (r: { account: CalendarAccount; calendars: CalendarInfo[] }) => {
+    qc.setQueryData<CalendarAccount[]>(keys.accounts, (old) => (old ?? []).map((x) => (x.id === r.account.id ? r.account : x)));
+    qc.setQueryData<CalendarInfo[]>(keys.calendars, (old) => [...(old ?? []).filter((c) => c.accountId !== account.id), ...r.calendars]);
+    void qc.invalidateQueries({ queryKey: ['calendar'] });
+  };
+  const add = useMutation({ mutationFn: () => calendarApi.addGoogleCalendar(account.id, value.trim()), onSuccess: (r) => { settle(r); setValue(''); } });
+  const remove = useMutation({ mutationFn: (id: string) => calendarApi.removeGoogleCalendar(account.id, id), onSuccess: settle });
+  const added = account.googleCalendars ?? [];
+  return (
+    <div className="w-full space-y-2 text-[13px] leading-relaxed">
+      <p>FreeFlow shows your main Google calendar. To add another one (a second calendar of yours, one shared with you, or a holiday calendar), paste its Calendar ID from Google Calendar: open the calendar&apos;s <b>Settings and sharing</b>, then <b>Integrate calendar</b>.</p>
+      {added.length > 0 && (
+        <ul className="space-y-1">
+          {added.map(({ id, name }) => (
+            <li key={id} className="flex items-center gap-2 rounded-md border border-hairline px-2 py-1 text-ink">
+              <span className="min-w-0 flex-1 truncate" title={id}>{name && name !== id ? <>{name} <span className="text-muted">({id})</span></> : <>{id}{!name && <span className="text-muted"> (not reachable now)</span>}</>}</span>
+              <Button type="button" variant="ghost" size="sm" aria-label={`Remove ${name ?? id}`} onClick={() => remove.mutate(id)} disabled={remove.isPending}><X /></Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <Input aria-label="Google Calendar ID" placeholder="name@group.calendar.google.com" value={value} onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (value.trim()) add.mutate(); } }} />
+        <Button type="button" variant="outline" size="sm" onClick={() => add.mutate()} disabled={!value.trim() || add.isPending}>
+          {add.isPending ? <Loader2 className="animate-spin" /> : <Plus />} Add
+        </Button>
+      </div>
+      {(add.error || remove.error) && <div className="text-danger">{((add.error ?? remove.error) as Error).message}</div>}
+    </div>
+  );
+}
+
 function AccountEditor({ account, focusPassword, onRemoved }: { account: CalendarAccount; focusPassword: boolean; onRemoved(): void }) {
   const qc = useQueryClient();
   const [displayName, setDisplayName] = useState(account.displayName);
@@ -149,7 +189,7 @@ function AccountEditor({ account, focusPassword, onRemoved }: { account: Calenda
           <span className="min-w-0 flex-1">Connected by signing in with Google. If Google stops giving FreeFlow access, sign in again.</span>
           <Button type="button" variant={account.status === 'auth_failed' ? 'default' : 'outline'} size="sm" onClick={() => void connectGoogle(account.email)}>Reconnect</Button>
           {isGoogleApiAccount(account) ? (
-            <p className="w-full text-[13px] leading-relaxed">FreeFlow shows your main Google calendar. Other calendars in your Google account, and calendars shared with you, are not shown.</p>
+            <GoogleCalendarsById account={account} />
           ) : (
             <p className="w-full text-[13px] leading-relaxed">
               Google shares only the calendars ticked in its{' '}

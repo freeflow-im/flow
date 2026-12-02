@@ -5,8 +5,8 @@
 // - an object is one iCalUID: the series (or plain event) and its exceptions, which the API lists as separate events.
 //   Its href is `<calendar href><uid>.ics`, as the Calendar object names a new one (object.ts `hrefIn`), and its etag a
 //   hash of its events' etags. A cancelled exception becomes an EXDATE on the series.
-// - `calendar.events` cannot list calendars, so an account has one: its primary calendar, named by the events list itself
-//   (its `summary`, `timeZone` and `accessRole`).
+// - `calendar.events` cannot list calendars, so an account has its primary calendar and the ones the person added by ID
+//   (`calendarIds`), each named by the events list itself (its `summary`, `timeZone` and `accessRole`).
 // - sync: a full listing ends with a `nextSyncToken`; a delta (events.list with that token) names the iCalUIDs that
 //   changed, which are fetched again whole. A 410 (token expired), or a deleted event that does not say its iCalUID, falls
 //   back to the full listing.
@@ -26,8 +26,35 @@ type Time = InstanceType<typeof ICAL.Time>;
 export const GOOGLE_API = 'https://www.googleapis.com/calendar/v3/';
 /** A Google account on this driver keeps this as its server URL (object.ts tells the drivers apart by it). */
 export const isGoogleRest = (url: string) => url.startsWith(GOOGLE_API);
-/** A person's primary calendar as an href: the calendar id of a primary calendar is the address. */
-export const googleCalendarHref = (email: string) => `${GOOGLE_API}calendars/${encodeURIComponent(email.toLowerCase())}/events/`;
+/** A calendar as an href, by its id; a person's primary calendar's id is their address. */
+export const googleCalendarHref = (id: string) => `${GOOGLE_API}calendars/${encodeURIComponent(id.includes('@') && !id.includes('calendar.google.com') ? id.toLowerCase() : id)}/events/`;
+
+/**
+ * A Google calendar id from what a person pastes: the id itself (Settings → Integrate calendar → Calendar ID), or one of
+ * Google's links that carry it (an embed link's `src`, an "add calendar" link's base64 `cid`, an iCal address). Null when
+ * it is none of those.
+ */
+export function googleCalendarIdOf(input: string): string | null {
+  const t = input.trim();
+  if (!t) return null;
+  let id = t;
+  if (/^https?:\/\//i.test(t)) {
+    let u: URL;
+    try { u = new URL(t); } catch { return null; }
+    const src = u.searchParams.get('src');
+    const cid = u.searchParams.get('cid');
+    const ical = /\/calendar\/ical\/([^/]+)\//.exec(u.pathname)?.[1];
+    if (src) id = src;
+    else if (cid) {
+      try { id = cid.includes('@') ? cid : Buffer.from(cid.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'); } catch { return null; }
+    } else if (ical) {
+      try { id = decodeURIComponent(ical); } catch { return null; }
+    } else return null;
+  }
+  id = id.trim();
+  // Google's own ids can hold a `#` (en.usa#holiday@group.v.calendar.google.com).
+  return /^[^\s/?]+@[^\s/?]+$/.test(id) && id.length <= 300 ? id : null;
+}
 /** An object's href in a calendar, as object.ts `hrefIn` makes it. */
 export const objectHref = (calendar: string, uid: string) => new URL(`${encodeURIComponent(uid)}.ics`, calendar.endsWith('/') ? calendar : `${calendar}/`).href;
 
@@ -53,6 +80,8 @@ interface Group { uid: string; master: GEvent | null; exceptions: GEvent[] }
 export interface GoogleRestOptions {
   /** The person's address: their primary calendar's id. */
   email: string;
+  /** Other calendars the person added by id (their own secondary ones, others' shared ones, holidays). */
+  calendarIds?: string[];
   credential: Extract<Credential, { kind: 'bearer' }>;
   onTime?: (ms: number) => void;
   /** Tests: a fake API. */
@@ -334,11 +363,31 @@ export class GoogleRest implements Driver {
     return { principal: GOOGLE_API, home: GOOGLE_API, addresses: [this.o.email.toLowerCase()], outbox: null };
   }
 
+  /** The primary calendar, then each added one this account can still see (one gone or no longer shared is left out). */
   async calendars(): Promise<RemoteCalendar[]> {
-    const href = googleCalendarHref(this.o.email);
-    const j = await this.json<GList>(`${listUrl(href)}?maxResults=1`, {}, 'open the calendar');
+    const out = [await this.calendar(this.o.email)];
+    for (const id of this.o.calendarIds ?? []) {
+      if (id.toLowerCase() === this.o.email.toLowerCase()) continue;
+      const c = await this.calendar(id).catch((err: unknown) => { if (err instanceof ApiError && err.code === 'not_found') return null; throw err; });
+      if (c) out.push(c);
+    }
+    return out;
+  }
+
+  /**
+   * One calendar by id, as the events list names it; `not_found` when this account cannot see it. Another person's
+   * calendar (an id that is an address) names its owner, who is "me" on it too, as on Google's CalDAV.
+   */
+  async calendar(id: string): Promise<RemoteCalendar> {
+    const href = googleCalendarHref(id);
+    const res = await this.request(`${listUrl(href)}?maxResults=1`);
+    if (res.status === 404) throw calendarError(404, 'not_found', 'Google has no calendar with that ID that this account can see');
+    if (!res.ok) throw await refused(res, 'open the calendar');
+    const j = (await res.json()) as GList;
     const role = j.accessRole === 'owner' ? 'owner' : j.accessRole === 'writer' ? 'writer' : 'reader';
-    return [{ href, name: j.summary || this.o.email, color: null, timezone: j.timeZone ?? null, role, supportsSync: true, ctag: null, ownerAddress: null }];
+    const primary = id.toLowerCase() === this.o.email.toLowerCase();
+    const person = !primary && id.includes('@') && !id.endsWith('calendar.google.com');
+    return { href, name: j.summary || id, color: null, timezone: j.timeZone ?? null, role, supportsSync: true, ctag: null, ownerAddress: person ? id.toLowerCase() : null };
   }
 
   /** A full listing (kept for etags() and get()); its token is the next delta's. */
