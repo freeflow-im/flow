@@ -29,7 +29,7 @@ export const CHAT_MCP_TOOLS: ChatMcpTool[] = [
   {
     name: 'list_channels',
     title: 'List Chat channels',
-    description: 'The Chat channels you can read: the ones the user is in and every public channel (never direct messages). Each has its id, name, whether it is private, its topic, whether the user is a member and whether you (this agent) are. Use it to find a channel the user names ("#general").',
+    description: 'The Chat channels you can read: the ones the user is in and every public channel (never direct messages). Each has its id, name, whether it is private, its topic, whether the user is a member, whether you (this agent) are, and its url: the link that opens it in FreeFlow (give people that, never make one up). Use it to find a channel the user names ("#general").',
     shape: {},
     scopes: ['chat:read'],
     annotations: READ,
@@ -101,7 +101,7 @@ export const CHAT_MCP_TOOLS: ChatMcpTool[] = [
   {
     name: 'create_channel',
     title: 'Make a Chat channel',
-    description: 'Makes a channel and puts you in it. A personal agent makes it as the user, who is its first member. Names are lowercase letters, digits, - and _ (at most 80). Returns its id, for send_message and invite_to_channel.',
+    description: 'Makes a channel and puts you in it. A personal agent makes it as the user, who is its first member. Names are lowercase letters, digits, - and _ (at most 80). Returns its id, for send_message and invite_to_channel, and its url, the link that opens it.',
     shape: {
       name: z.string().min(1).max(80).describe('The name without the #, such as launch-2026.'),
       topic: z.string().max(250).optional().describe('The channel’s topic.'),

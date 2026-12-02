@@ -51,6 +51,7 @@ import {
   UpdateChannelBody,
   UpdateWorkspaceBody,
   type UserDTO,
+  channelWebUrl,
 } from '@flow/shared';
 import { ApiError, badRequest, notFound, unauthorized } from '../lib/errors.js';
 import { rateAllow } from '../lib/rateLimit.js';
@@ -709,18 +710,20 @@ export function registerRoutes(app: FastifyInstance): void {
   });
 
   // ---- channels ------------------------------------------------
+  // Each channel answer carries its web link on the canonical origin (task #71): agents pass it on, never build one.
+  const withWebUrl = <T extends { id: string }>(dto: T): T & { webUrl: string } => ({ ...dto, webUrl: channelWebUrl(config.webUrlBase, dto.id) });
   app.post('/v1/workspaces/:id/channels', { preHandler: requireAuth }, async (req, reply) => {
     const { id } = req.params as { id: string };
     const body = parse(CreateChannelBody, req.body);
     const dto = await ch.createChannel(id, req.user.id, body.name, body.topic, body.isPrivate, body.parentId);
-    return reply.status(201).send(dto);
+    return reply.status(201).send(withWebUrl(dto));
   });
 
   app.get('/v1/workspaces/:id/channels', { preHandler: requireAuth }, async (req) => {
     const { id } = req.params as { id: string };
     const { includeArchived } = req.query as { includeArchived?: string };
     const opts = { includeArchived: includeArchived === '1' || includeArchived === 'true' };
-    return { channels: await ch.listChannels(id, req.user.id, opts) };
+    return { channels: (await ch.listChannels(id, req.user.id, opts)).map(withWebUrl) };
   });
 
   // DM upsert (phase2.md §1): returns the existing channel for this member set or creates it
@@ -728,12 +731,12 @@ export function registerRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const body = parse(CreateDmBody, req.body);
     const dto = await ch.createDm(id, req.user.id, body.userIds);
-    return reply.status(201).send(dto);
+    return reply.status(201).send(withWebUrl(dto));
   });
 
   app.post('/v1/channels/:id/join', { preHandler: requireAuth }, async (req) => {
     const { id } = req.params as { id: string };
-    return ch.joinChannel(id, req.user.id);
+    return withWebUrl(await ch.joinChannel(id, req.user.id));
   });
 
   // rename / topic (ui_nits item 5): any channel member

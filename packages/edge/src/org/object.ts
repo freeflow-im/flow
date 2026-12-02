@@ -58,7 +58,7 @@ async function answered<T>(fn: () => Promise<T>): Promise<DirectoryAnswer<T>> {
     throw e;
   }
 }
-import { isHosted, parseAppToolName, type AppUse, type InstalledAppDTO, type UserAppManifest } from '@flow/shared';
+import { channelWebUrl, isHosted, parseAppToolName, type AppUse, type InstalledAppDTO, type UserAppManifest } from '@flow/shared';
 
 /** Where the organization's suggested prompts are kept, in the object's own storage beside its database. */
 const ASSISTANT_PROMPTS_KEY = 'assistant-prompts';
@@ -807,7 +807,7 @@ export class Org extends DurableObject<OrgEnv> {
         return {
           channels: list
             .filter((c) => c.kind === 'standard' && !c.archivedAt && (c.isMember || !c.isPrivate))
-            .map((c) => ({ id: c.id, name: c.name, private: c.isPrivate, topic: c.topic ?? '', userIsMember: !!c.isMember, agentIsMember: memberOf(c.id, p.agentUserId), ...(c.parentId ? { parentId: c.parentId } : {}) })),
+            .map((c) => ({ id: c.id, name: c.name, private: c.isPrivate, topic: c.topic ?? '', userIsMember: !!c.isMember, agentIsMember: memberOf(c.id, p.agentUserId), ...(c.parentId ? { parentId: c.parentId } : {}), url: channelWebUrl(config.webUrlBase, c.id) })),
         };
       }
       case 'list_members': {
@@ -883,7 +883,7 @@ export class Org extends DurableObject<OrgEnv> {
           await this.scoped(() => addMember(made.id, reachId, p.agentUserId), stamp);
         }
         await this.logging;
-        return { id: made.id, name: made.name, private: made.isPrivate };
+        return { id: made.id, name: made.name, private: made.isPrivate, url: channelWebUrl(config.webUrlBase, made.id) };
       }
       case 'invite_to_channel': {
         const channelId = str('channelId') ?? '';

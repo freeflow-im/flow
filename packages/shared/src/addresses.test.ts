@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addressOf, chatPageAddress, createAddress, mailDocsOf, referenceOf, settingsAddress, settingsSectionOf, shareAddressOf, type AddressedReference } from './addresses.js';
+import { addressOf, channelWebUrl, chatPageAddress, createAddress, mailDocsOf, referenceOf, settingsAddress, settingsSectionOf, shareAddressOf, type AddressedReference } from './addresses.js';
 import { APP_MANIFESTS } from './manifests.js';
 import { formatReference, parseReference } from './platform.js';
 
@@ -107,5 +107,11 @@ describe('addresses', () => {
     expect(settingsSectionOf('/home/settings/nope')).toBe('profile');
     expect(settingsSectionOf('/home/')).toBeNull();
     expect(settingsSectionOf('/chat/settings')).toBeNull();
+  });
+
+  it('makes a channel’s absolute web link on the origin it is given, in the form Chat opens (task #71)', () => {
+    expect(channelWebUrl('https://app.freeflow.im', 'c1')).toBe('https://app.freeflow.im/chat/?open=channel:c1');
+    expect(channelWebUrl('https://app.freeflow.im//', 'c1')).toBe('https://app.freeflow.im/chat/?open=channel:c1');
+    expect(new URL(channelWebUrl('http://localhost:8787', 'c 1')).searchParams.get('open')).toBe('channel:c 1');
   });
 });

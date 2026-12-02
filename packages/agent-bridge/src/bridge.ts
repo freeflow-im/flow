@@ -784,7 +784,9 @@ export class AgentBridge {
         .catch((err: Error) => this.log(`task kickoff post failed: ${err.message}`));
     }
     this.enqueue(this.taskMessage(`task-${randomUUID()}`, channelId, requester, prompt));
-    return { ok: true, note: `task run queued in ${this.channelLabel(channelId)}` };
+    // The server's link to the channel (task #71), so the pointer the agent posts back is one that opens.
+    const link = chan.webUrl ? ` (link: ${chan.webUrl})` : '';
+    return { ok: true, note: `task run queued in ${this.channelLabel(channelId)}${link}` };
   }
 
   /** A run's opening message: what a task run (or a wake job) is asked, as if posted to its channel. */

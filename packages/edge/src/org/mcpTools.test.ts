@@ -94,9 +94,14 @@ describe('Chat at /mcp, as a personal agent', () => {
   it('reacts and makes a channel as its sponsor, with itself in it', async () => {
     const { messages } = await chat('read_messages', { channelId: general }) as { messages: { id: string }[] };
     expect(await chat('react', { messageId: messages[0]!.id, emoji: '👍' })).toEqual({ reacted: '👍' });
-    const made = await chat('create_channel', { name: 'agent-notes' }) as { id: string };
-    const { channels } = await chat('list_channels') as { channels: { id: string; userIsMember: boolean; agentIsMember: boolean }[] };
-    expect(channels.find((c) => c.id === made.id)).toMatchObject({ userIsMember: true, agentIsMember: true });
+    vi.stubEnv('FLOW_WEB_URL', 'https://chat.example.test/');
+    const made = await chat('create_channel', { name: 'agent-notes' }) as { id: string; url: string };
+    // The link is on the server's canonical origin (FLOW_WEB_URL), in the form the web client opens (task #71).
+    const url = `https://chat.example.test/chat/?open=channel:${made.id}`;
+    expect(made.url).toBe(url);
+    const { channels } = await chat('list_channels') as { channels: { id: string; userIsMember: boolean; agentIsMember: boolean; url: string }[] };
+    expect(channels.find((c) => c.id === made.id)).toMatchObject({ userIsMember: true, agentIsMember: true, url });
+    vi.unstubAllEnvs();
   });
 });
 
