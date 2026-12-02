@@ -43,7 +43,7 @@ import {
   removeApp, rotateAppSecret, setAgentsOn, agentsWithApp, appMembers, appIconFile, type AppMember, setAppGrants, updateApp, recordUpload, listUploads, installedCode, restorePointOf, revertApp,
   type AppCallerContext, type AgentForApp, type AppGrants, type AppHolder, type AppSource, type AppToolAnswer, type AppUpload, type OfferedAppTool,
 } from './services/userApps';
-import { APP_SESSION_SECONDS, APP_UPLOAD_SECONDS, mintUserAppToken, peekAppUpload, signAppSession, signAppTicket, signAppUpload, verifyAppSession, verifyAppTicket, verifyAppUpload, verifyBody, verifyUserAppToken, type AppSession, type AppTicket } from './lib/appSigning';
+import { APP_SESSION_SECONDS, APP_UPLOAD_SECONDS, mintUserAppToken, peekAppUpload, renewAppSession, signAppSession, signAppTicket, signAppUpload, verifyAppSession, verifyAppTicket, verifyAppUpload, verifyBody, verifyUserAppToken, type AppSession, type AppTicket } from './lib/appSigning';
 import { APP_UPLOAD_PATH, appOrigin, callHostedTool, uploadRoute, devHostLabel, draftEgress, draftWorker, filesPrefix, hostedWorker, storeName, type AppChatFile, type HostedEnv, type HostedExports } from '../apps/hosted';
 import { BUILDING_APP, BUILDING_GUIDE, BUILDING_LABEL, BUILDING_TOOLS } from '../apps/buildingTools';
 import { addDraftEditor, createDraft, deleteDraft, deleteDraftFile, draftAuthorFor, draftByDevHost, draftCode, draftsEditableBy, getDraft, listDrafts, mayEditDraft, readDraftFile, removeDraftEditor, writeDraftFile, type AppDraftDTO } from './services/appDrafts';
@@ -1505,7 +1505,7 @@ export class Org extends DurableObject<OrgEnv> {
    * A draft preview's request (§9.6): the session checked, its author still a member; back come the viewer with a ticket,
    * and the draft's files, to serve its screen and run its isolate.
    */
-  async draftForPreview(p: { organizationId: string; devHost: string; cookie: string }): Promise<{ name: string; author: string; manifest: UserAppManifest; files: Record<string, Uint8Array>; key: string; egress: string[]; viewer: AppSession & { ticket: string } } | null> {
+  async draftForPreview(p: { organizationId: string; devHost: string; cookie: string }): Promise<{ name: string; author: string; manifest: UserAppManifest; files: Record<string, Uint8Array>; key: string; egress: string[]; viewer: AppSession & { ticket: string; renew: { cookie: string; maxAge: number } | null } } | null> {
     const found = await withDb(this.db, async () => {
       const d = await draftByDevHost(p.devHost);
       return d ? { ...d, code: await draftCode(d.name, d.author).catch(() => null) } : null;
@@ -1516,7 +1516,7 @@ export class Org extends DurableObject<OrgEnv> {
     const ticket = signAppTicket(found.code.secret, { app: found.name, org: p.organizationId, accountId: s.accountId, userId: s.userId, via: null, invokedBy: null });
     const installed = await withDb(this.db, () => appForUse(found.name));
     const egress = draftEgress(found.code.manifest, installed && isHosted(installed.manifest) ? installed.manifest : null);
-    return { name: found.name, author: found.author, manifest: found.code.manifest, files: found.code.files, key: found.code.key, egress, viewer: { ...s, ticket } };
+    return { name: found.name, author: found.author, manifest: found.code.manifest, files: found.code.files, key: found.code.key, egress, viewer: { ...s, ticket, renew: renewAppSession(found.code.secret, s) } };
   }
 
   /** Publishes a draft as a hosted version (§9.6): its files to R2 and a version an owner or admin installs. */
@@ -1686,7 +1686,7 @@ export class Org extends DurableObject<OrgEnv> {
    * Who is looking at a hosted app's screen, from its session cookie: checked on every request, so a person removed from
    * the organization, or whose scopes were taken away, loses the screen at once (§6.2). Null when they may not.
    */
-  async checkHostedAppSession(p: { organizationId: string; name: string; cookie: string }): Promise<(AppSession & { scopes: string[]; ticket: string }) | null> {
+  async checkHostedAppSession(p: { organizationId: string; name: string; cookie: string }): Promise<(AppSession & { scopes: string[]; ticket: string; renew: { cookie: string; maxAge: number } | null }) | null> {
     const app = await withDb(this.db, () => appForUse(p.name));
     if (!app || !isHosted(app.manifest)) return null;
     const s = verifyAppSession(app.secret, p.cookie);
@@ -1694,7 +1694,7 @@ export class Org extends DurableObject<OrgEnv> {
     const scopes = await this.viewerHolds(p.name, s.accountId);
     if (!scopes) return null;
     const ticket = signAppTicket(app.secret, { app: p.name, org: p.organizationId, accountId: s.accountId, userId: s.userId, via: null, invokedBy: null });
-    return { ...s, scopes, ticket };
+    return { ...s, scopes, ticket, renew: renewAppSession(app.secret, s) };
   }
 
   /**

@@ -58,6 +58,22 @@ async function oauthPath(req: Request, path: string, org: DurableObjectStub<impo
 const refuse = () =>
   new Response('<!doctype html><meta charset="utf-8"><p>Open this app from its tab in FreeFlow.</p>', { status: 401, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 
+// Framed by the suite from another site, so SameSite=None, which needs Secure; browsers count *.localhost as secure too.
+// Partitioned keeps it the suite's frame's alone.
+const sessionCookie = (value: string, maxAge: number) =>
+  `${APP_SESSION_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAge}`;
+
+/**
+ * The response with a renewed session cookie when the session check gave one (sliding session, §6.2). A WebSocket upgrade
+ * is passed through as it is: its next request renews instead.
+ */
+export function withRenewedSession(res: Response, renew: { cookie: string; maxAge: number } | null | undefined): Response {
+  if (!renew || res.status === 101 || res.webSocket) return res;
+  const out = new Response(res.body, res);
+  out.headers.append('set-cookie', sessionCookie(renew.cookie, renew.maxAge));
+  return out;
+}
+
 function cookieOf(req: Request, name: string): string | null {
   for (const part of (req.headers.get('cookie') ?? '').split(';')) {
     const i = part.indexOf('=');
@@ -137,16 +153,19 @@ export async function serveAppScreen(req: Request, env: HostedEnv, exports: Host
     const opened = await org.openHostedAppSession({ organizationId: at.org, name: at.app, token });
     if (!opened) return refuse();
     url.searchParams.delete(TOKEN_PARAM);
-    // Framed by the suite on another site: SameSite=None needs Secure, and Partitioned keeps it the suite's frame's alone.
-    // Framed by the suite from another site, so SameSite=None, which needs Secure; browsers count *.localhost as secure too.
-    const attrs = 'Secure; SameSite=None; Partitioned';
-    return new Response(null, { status: 302, headers: { location: url.pathname + url.search, 'set-cookie': `${APP_SESSION_COOKIE}=${opened.cookie}; Path=/; HttpOnly; ${attrs}; Max-Age=${opened.maxAge}`, 'cache-control': 'no-store' } });
+    return new Response(null, { status: 302, headers: { location: url.pathname + url.search, 'set-cookie': sessionCookie(opened.cookie, opened.maxAge), 'cache-control': 'no-store' } });
   }
 
   const cookie = cookieOf(req, APP_SESSION_COOKIE);
   const viewer = cookie ? await org.checkHostedAppSession({ organizationId: at.org, name: at.app, cookie }) : null;
   if (!viewer) return refuse();
+  return withRenewedSession(await serveHosted(req, url, env, exports, org, at, viewer), viewer.renew);
+}
 
+type HostedViewer = { accountId: string; userId: string; displayName: string; isAgent: boolean; scopes: string[]; ticket: string };
+
+/** A hosted app's request once its session checked out: a ui/ file, a host path, or its isolate. */
+async function serveHosted(req: Request, url: URL, env: HostedEnv, exports: HostedExports, org: DurableObjectStub<import('../org/object').Org>, at: { org: string; app: string }, viewer: HostedViewer): Promise<Response> {
   const code = (await org.userAppCode(at.app)) as HostedCode | null;
   if (!code) return new Response('This app has no installed version.', { status: 404 });
   if (url.pathname.startsWith(HOST_PATH)) {
@@ -188,14 +207,18 @@ async function serveDraftScreen(req: Request, url: URL, at: { devHost: string; o
     const opened = await org.openDraftSession({ organizationId: at.org, devHost: at.devHost, token });
     if (!opened) return refuse();
     url.searchParams.delete(TOKEN_PARAM);
-    // Framed by the suite from another site, so SameSite=None, which needs Secure; browsers count *.localhost as secure too.
-    const attrs = 'Secure; SameSite=None; Partitioned';
-    return new Response(null, { status: 302, headers: { location: url.pathname + url.search, 'set-cookie': `${APP_SESSION_COOKIE}=${opened.cookie}; Path=/; HttpOnly; ${attrs}; Max-Age=${opened.maxAge}`, 'cache-control': 'no-store' } });
+    return new Response(null, { status: 302, headers: { location: url.pathname + url.search, 'set-cookie': sessionCookie(opened.cookie, opened.maxAge), 'cache-control': 'no-store' } });
   }
   const cookie = cookieOf(req, APP_SESSION_COOKIE);
-  type Preview = { name: string; author: string; manifest: UserAppManifest; files: Record<string, Uint8Array>; key: string; egress: string[]; viewer: { accountId: string; userId: string; displayName: string; ticket: string } };
   const draft = cookie ? ((await org.draftForPreview({ organizationId: at.org, devHost: at.devHost, cookie })) as unknown as Preview | null) : null;
   if (!draft) return refuse();
+  return withRenewedSession(await serveDraft(req, url, env, exports, org, at, draft), draft.viewer.renew);
+}
+
+type Preview = { name: string; author: string; manifest: UserAppManifest; files: Record<string, Uint8Array>; key: string; egress: string[]; viewer: { accountId: string; userId: string; displayName: string; ticket: string; renew: { cookie: string; maxAge: number } | null } };
+
+/** A draft preview's request once its session checked out: as serveHosted, from the draft. */
+async function serveDraft(req: Request, url: URL, env: HostedEnv, exports: HostedExports, org: DurableObjectStub<import('../org/object').Org>, at: { devHost: string; org: string }, draft: Preview): Promise<Response> {
   if (url.pathname.startsWith(HOST_PATH)) {
     return (await oauthPath(req, url.pathname, org, { organizationId: at.org, name: draft.name, ticket: draft.viewer.ticket, dev: draft.author }))
       || (req.method === 'GET' && (await memberPicture(env, draft.manifest, url.pathname))) || new Response('not found', { status: 404 });

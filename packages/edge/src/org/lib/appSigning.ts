@@ -86,6 +86,18 @@ export function signAppSession(secret: Buffer, s: AppSession): string {
   return `${json.toString('base64url')}.${createHmac('sha256', secret).update(Buffer.concat([Buffer.from('session:'), json])).digest('base64url')}`;
 }
 
+/**
+ * A sliding session (§6.2): once a session has used half its life, a fresh one for the same viewer, so a screen left open
+ * and in use (a board that polls) is not cut off at the 8-hour mark. Null while the session is still young. Renewing
+ * grants nothing new: membership and scopes are checked on every request whatever the cookie says.
+ */
+export function renewAppSession(secret: Buffer, s: AppSession, now: Date = new Date()): { cookie: string; maxAge: number } | null {
+  const nowS = Math.floor(now.getTime() / 1000);
+  if (s.exp - nowS > APP_SESSION_SECONDS / 2) return null;
+  const { accountId, userId, displayName, isAgent } = s;
+  return { cookie: signAppSession(secret, { accountId, userId, displayName, isAgent, exp: nowS + APP_SESSION_SECONDS }), maxAge: APP_SESSION_SECONDS };
+}
+
 export function verifyAppSession(secret: Buffer, cookie: string, now: Date = new Date()): AppSession | null {
   const dot = cookie.indexOf('.');
   if (dot <= 0) return null;
