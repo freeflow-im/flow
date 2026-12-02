@@ -111,8 +111,9 @@ function timeLine(name: string, t: GTime | undefined, zone: string | null): stri
   if (!t) return null;
   if (t.date) return `${name};VALUE=DATE:${basicDate(t.date)}`;
   if (!t.dateTime) return null;
-  const ms = Date.parse(t.dateTime);
-  if (Number.isNaN(ms)) return null;
+  // Read in the event's zone when the time has no offset (never the machine's own zone).
+  const ms = instantOf({ dateTime: t.dateTime, timeZone: t.timeZone ?? zone ?? undefined });
+  if (ms === null || Number.isNaN(ms)) return null;
   const tz = ianaOf(t.timeZone ?? zone ?? null);
   if (!tz || tz === 'UTC') return `${name}:${basicUtc(ms)}`;
   const w = utcToWall(ms, tz);
