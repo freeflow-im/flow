@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { appHostLabel, appOrigin, draftEgress, parseAppHost, uploadRoute } from './hosted';
 import type { UserAppManifest } from '@flow/shared';
 import { oauthDonePage } from '../routes/userApps';
-import { mintUserAppToken, peekAppUpload, signAppSession, signAppTicket, signAppUpload, verifyAppSession, verifyAppTicket, verifyAppUpload, verifyUserAppToken } from '../org/lib/appSigning';
+import { withRenewedSession } from './screen';
+import { APP_SESSION_SECONDS, mintUserAppToken, peekAppUpload, renewAppSession, signAppSession, signAppTicket, signAppUpload, verifyAppSession, verifyAppTicket, verifyAppUpload, verifyUserAppToken } from '../org/lib/appSigning';
 
 const ORG = '01a1ebd3-be55-7b8d-9021-9e61067a68a6';
 
@@ -44,6 +45,32 @@ describe('door keys and sessions', () => {
     expect(verifyAppSession(randomBytes(32), cookie)).toBeNull();
     expect(verifyAppSession(secret, cookie, new Date((exp + 1) * 1000))).toBeNull();
     expect(verifyAppSession(secret, mintUserAppToken(secret, who).token)).toBeNull();
+  });
+
+  it('slides: a session past half its life is renewed for the same viewer, a young one is not', () => {
+    const now = new Date();
+    const nowS = Math.floor(now.getTime() / 1000);
+    const s = { accountId: 'a1', userId: 'u1', displayName: 'Ann', isAgent: false };
+    expect(renewAppSession(secret, { ...s, exp: nowS + APP_SESSION_SECONDS - 60 }, now)).toBeNull();
+    const renewed = renewAppSession(secret, { ...s, exp: nowS + APP_SESSION_SECONDS / 2 - 1 }, now);
+    expect(renewed?.maxAge).toBe(APP_SESSION_SECONDS);
+    const back = verifyAppSession(secret, renewed!.cookie, now);
+    expect(back).toMatchObject(s);
+    expect(back!.exp).toBe(nowS + APP_SESSION_SECONDS);
+    // Still good long after the first session would have ended.
+    expect(verifyAppSession(secret, renewed!.cookie, new Date((nowS + APP_SESSION_SECONDS - 10) * 1000))).toMatchObject(s);
+  });
+
+  it('sends a renewed session as a cookie on the response, and leaves it alone when there is none', async () => {
+    const plain = withRenewedSession(Response.json({ ok: true }), null);
+    expect(plain.headers.get('set-cookie')).toBeNull();
+    const res = withRenewedSession(Response.json({ ok: true }, { status: 200, headers: { 'x-app': '1' } }), { cookie: 'abc.def', maxAge: APP_SESSION_SECONDS });
+    const set = res.headers.get('set-cookie')!;
+    expect(set).toContain('ff_app_session=abc.def');
+    expect(set).toContain(`Max-Age=${APP_SESSION_SECONDS}`);
+    expect(set).toContain('HttpOnly; Secure; SameSite=None; Partitioned');
+    expect(res.headers.get('x-app')).toBe('1');
+    expect(await res.json()).toEqual({ ok: true });
   });
 });
 
