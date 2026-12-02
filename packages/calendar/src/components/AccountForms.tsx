@@ -114,7 +114,9 @@ function GoogleCalendarsById({ account }: { account: CalendarAccount }) {
   const added = account.googleCalendars ?? [];
   return (
     <div className="w-full space-y-2 text-[13px] leading-relaxed">
-      <p>FreeFlow shows your main Google calendar. To add another one (a second calendar of yours, one shared with you, or a holiday calendar), paste its Calendar ID from Google Calendar: open the calendar&apos;s <b>Settings and sharing</b>, then <b>Integrate calendar</b>.</p>
+      {account.googleListAll
+        ? <p>FreeFlow shows every calendar in your Google Calendar list. To add one that is not in the list, paste its Calendar ID from Google Calendar: open the calendar&apos;s <b>Settings and sharing</b>, then <b>Integrate calendar</b>.</p>
+        : <p>FreeFlow shows your main Google calendar. To add another one (a second calendar of yours, one shared with you, or a holiday calendar), paste its Calendar ID from Google Calendar: open the calendar&apos;s <b>Settings and sharing</b>, then <b>Integrate calendar</b>.</p>}
       {added.length > 0 && (
         <ul className="space-y-1">
           {added.map(({ id, name }) => (

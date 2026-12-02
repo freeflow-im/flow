@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ApiError } from '../errors';
 import { googleCallback, type CallbackDeps } from '../routes/calendar';
-import { GOOGLE_SCOPE, STATE_TTL_MS, consentUrl, exchangeCode, googlePrincipal, openState, refreshAccess, returnUrl, sealState } from './google';
+import { GOOGLE_FULL_SCOPE, GOOGLE_SCOPE, STATE_TTL_MS, calendarClient, consentUrl, googleScope, grantsCalendarList, grantsEvents, exchangeCode, googlePrincipal, openState, refreshAccess, returnUrl, sealState } from './google';
 
 beforeAll(() => { process.env.FLOW_DATA_KEY ??= randomBytes(32).toString('base64'); });
 
@@ -60,6 +60,24 @@ describe('the OAuth state', () => {
   });
 });
 
+describe('the calendar scope and client settings', () => {
+  it('asks for the full calendar scope only when the setting says full, and knows which grants list calendars', () => {
+    expect(googleScope(undefined)).toBe(GOOGLE_SCOPE);
+    expect(googleScope('events')).toBe(GOOGLE_SCOPE);
+    expect(googleScope('full')).toBe(GOOGLE_FULL_SCOPE);
+    expect(new URL(consentUrl('c', 'https://x/cb', 'st', undefined, googleScope('full'))).searchParams.get('scope')).toBe(GOOGLE_FULL_SCOPE);
+    expect(grantsCalendarList(GOOGLE_FULL_SCOPE)).toBe(true);
+    expect(grantsCalendarList(GOOGLE_SCOPE)).toBe(false);
+    expect(grantsEvents(GOOGLE_SCOPE) && grantsEvents('openid https://www.googleapis.com/auth/calendar')).toBe(true);
+  });
+
+  it('uses Calendar\'s own client when both its id and secret are set, else sign-in\'s', () => {
+    expect(calendarClient({ GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'as', GOOGLE_CALENDAR_CLIENT_ID: 'b', GOOGLE_CALENDAR_CLIENT_SECRET: 'bs' })).toEqual({ clientId: 'b', clientSecret: 'bs' });
+    expect(calendarClient({ GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'as', GOOGLE_CALENDAR_CLIENT_ID: 'b' })).toEqual({ clientId: 'a', clientSecret: 'as' });
+    expect(calendarClient({})).toBeNull();
+  });
+});
+
 describe('the token endpoint', () => {
   it('exchanges a code and refreshes an access token; a revoked grant is auth_failed', async () => {
     const { f, sent } = tokenEndpoint((b) => (b.get('refresh_token') === 'revoked' ? { status: 400, json: { error: 'invalid_grant' } } : { status: 200, json: { access_token: 'at', expires_in: 3599, refresh_token: b.get('code') ? 'rt' : undefined, id_token: 'idt', scope: GOOGLE_SCOPE } }));
@@ -87,7 +105,7 @@ describe('the callback', () => {
     let got: unknown;
     const to = await googleCallback({ code: 'c', state: state() }, env, url, { ...ok, connect: async (owner, grant) => { got = { owner, grant }; return { id: 'acct-1' }; } });
     expect(to).toBe('https://app.freeflow.im/calendar/?connected=acct-1');
-    expect(got).toEqual({ owner: { accountId: 'a1', userId: 'u1' }, grant: { email: 'ann@gmail.com', displayName: 'Ann', refreshToken: 'rt', accessToken: 'at', expiresAt: 1 } });
+    expect(got).toEqual({ owner: { accountId: 'a1', userId: 'u1' }, grant: { email: 'ann@gmail.com', displayName: 'Ann', refreshToken: 'rt', accessToken: 'at', expiresAt: 1, listAll: false } });
   });
 
   it('goes back with ?error for a refusal, an expired state, a missing scope, and a failure', async () => {

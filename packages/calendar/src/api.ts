@@ -15,6 +15,8 @@ export interface CalendarAccount {
   statusMessage?: string;
   /** A Google account on Google Calendar's API: the calendars added by ID, beside its main one (name null: not reachable now). */
   googleCalendars?: { id: string; name: string | null }[];
+  /** The account's grant lists every calendar in the person's Google calendar list (calendar.md §13.4). */
+  googleListAll?: boolean;
 }
 export interface CalendarInfo {
   id: string;

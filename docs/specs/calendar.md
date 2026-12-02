@@ -700,3 +700,11 @@ What `platform.md` §3.5 and phase 4 item 2 describe, as built: iTIP between Cal
   a 403 `accessNotConfigured` says so. The CalDAV API is needed only while CalDAV accounts remain.
 - **Tests**: `drivers/googleRest.test.ts` against a fake API (conversion both ways, full and delta sync, create, RSVP,
   one occurrence moved and skipped, delete, token refresh, the 403).
+- **The full scope, when verified (2026-12-01, §13.4)**: Google verification of the full `calendar` scope was asked for on
+  the `organic-depth-503421-u1` project ("Flow App Client", also Docs' Google sign-in). Three settings switch to it without a
+  code change: `GOOGLE_CALENDAR_CLIENT_ID` / `GOOGLE_CALENDAR_CLIENT_SECRET` (Calendar's own client; unset, sign-in's
+  `GOOGLE_CLIENT_ID` serves Calendar as before) and `GOOGLE_CALENDAR_SCOPE=full` (the consent asks for `calendar` beside
+  `calendar.events`). A grant with the full scope marks the account `server.googleListAll`: the driver lists the person's
+  calendar list (`users/me/calendarList`, the primary one first, free/busy-only ones left out), and calendars added by ID
+  still come. A refresh token works only with the client that issued it, so accounts connected through the old client must
+  reconnect after the switch.

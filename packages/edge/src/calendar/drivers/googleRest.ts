@@ -6,7 +6,8 @@
 //   Its href is `<calendar href><uid>.ics`, as the Calendar object names a new one (object.ts `hrefIn`), and its etag a
 //   hash of its events' etags. A cancelled exception becomes an EXDATE on the series.
 // - `calendar.events` cannot list calendars, so an account has its primary calendar and the ones the person added by ID
-//   (`calendarIds`), each named by the events list itself (its `summary`, `timeZone` and `accessRole`).
+//   (`calendarIds`), each named by the events list itself (its `summary`, `timeZone` and `accessRole`). A grant with the
+//   full `calendar` scope (`listAll`) lists the person's calendar list instead, and the ones added by ID still come too.
 // - sync: a full listing ends with a `nextSyncToken`; a delta (events.list with that token) names the iCalUIDs that
 //   changed, which are fetched again whole. A 410 (token expired), or a deleted event that does not say its iCalUID, falls
 //   back to the full listing.
@@ -76,12 +77,16 @@ interface GList { items?: GEvent[]; nextPageToken?: string; nextSyncToken?: stri
 
 /** The events of one iCalUID; `master` is the series or plain event (absent for an invitation to one occurrence). */
 interface Group { uid: string; master: GEvent | null; exceptions: GEvent[] }
+/** One entry of the person's calendar list (users/me/calendarList), as far as it is read. */
+interface GCalendarListEntry { id: string; summary?: string; summaryOverride?: string; timeZone?: string; backgroundColor?: string; accessRole?: string; primary?: boolean; deleted?: boolean }
 
 export interface GoogleRestOptions {
   /** The person's address: their primary calendar's id. */
   email: string;
   /** Other calendars the person added by id (their own secondary ones, others' shared ones, holidays). */
   calendarIds?: string[];
+  /** The grant has the full `calendar` scope: list every calendar in the person's calendar list (calendarList). */
+  listAll?: boolean;
   credential: Extract<Credential, { kind: 'bearer' }>;
   onTime?: (ms: number) => void;
   /** Tests: a fake API. */
@@ -363,15 +368,44 @@ export class GoogleRest implements Driver {
     return { principal: GOOGLE_API, home: GOOGLE_API, addresses: [this.o.email.toLowerCase()], outbox: null };
   }
 
-  /** The primary calendar, then each added one this account can still see (one gone or no longer shared is left out). */
+  /**
+   * The primary calendar, then each added one this account can still see (one gone or no longer shared is left out).
+   * With the full `calendar` scope (`listAll`), every calendar in the person's calendar list comes first, the primary one
+   * leading; one they can see only as free/busy is left out, since its events cannot be listed.
+   */
   async calendars(): Promise<RemoteCalendar[]> {
-    const out = [await this.calendar(this.o.email)];
+    const out = this.o.listAll ? await this.calendarList() : [await this.calendar(this.o.email)];
+    const have = new Set(out.map((c) => c.href));
     for (const id of this.o.calendarIds ?? []) {
-      if (id.toLowerCase() === this.o.email.toLowerCase()) continue;
+      if (id.toLowerCase() === this.o.email.toLowerCase() || have.has(googleCalendarHref(id))) continue;
       const c = await this.calendar(id).catch((err: unknown) => { if (err instanceof ApiError && err.code === 'not_found') return null; throw err; });
       if (c) out.push(c);
     }
     return out;
+  }
+
+  /** The person's calendar list (the full `calendar` scope), every page, the primary calendar first. */
+  private async calendarList(): Promise<RemoteCalendar[]> {
+    const items: GCalendarListEntry[] = [];
+    let page: string | undefined;
+    for (let i = 0; i < MAX_PAGES; i++) {
+      const q = new URLSearchParams({ maxResults: '250', ...(page ? { pageToken: page } : {}) });
+      const j = await this.json<{ items?: GCalendarListEntry[]; nextPageToken?: string }>(`${GOOGLE_API}users/me/calendarList?${q}`, {}, 'list the calendars');
+      items.push(...(j.items ?? []));
+      page = j.nextPageToken;
+      if (!page) break;
+    }
+    const listed = items.filter((e) => e.accessRole !== 'freeBusyReader' && !e.deleted)
+      .sort((a, b) => Number(!!b.primary) - Number(!!a.primary));
+    if (!listed.some((e) => e.primary)) return [await this.calendar(this.o.email), ...listed.map((e) => this.fromListEntry(e))];
+    return listed.map((e) => this.fromListEntry(e));
+  }
+
+  private fromListEntry(e: GCalendarListEntry): RemoteCalendar {
+    const id = e.primary ? this.o.email : e.id;
+    const role = e.accessRole === 'owner' ? 'owner' : e.accessRole === 'writer' ? 'writer' : 'reader';
+    const person = !e.primary && id.includes('@') && !id.endsWith('calendar.google.com');
+    return { href: googleCalendarHref(id), name: e.summaryOverride || e.summary || id, color: e.backgroundColor ?? null, timezone: e.timeZone ?? null, role, supportsSync: true, ctag: null, ownerAddress: person ? id.toLowerCase() : null };
   }
 
   /**

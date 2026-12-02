@@ -17,12 +17,30 @@ export const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
  */
 export const CALENDAR_EVENTS_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 export const GOOGLE_SCOPE = `openid email ${CALENDAR_EVENTS_SCOPE}`;
-/** Whether a grant's scopes reach the calendar's events (`calendar.events`, or the full `calendar` of an earlier grant). */
-export const grantsEvents = (scope: string) => scope.split(' ').some((s) => s === CALENDAR_EVENTS_SCOPE || s === 'https://www.googleapis.com/auth/calendar');
+/**
+ * The full `calendar` scope: what lists a person's calendars (calendarList). Asked for only when the server says its
+ * OAuth client is verified for it (GOOGLE_CALENDAR_SCOPE=full, calendar.md §13.4), beside `calendar.events`.
+ */
+export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
+export const GOOGLE_FULL_SCOPE = `openid email ${CALENDAR_SCOPE} ${CALENDAR_EVENTS_SCOPE}`;
+/** The scopes to ask Google for: the full set when the server's setting says `full`. */
+export const googleScope = (setting?: string) => (setting === 'full' ? GOOGLE_FULL_SCOPE : GOOGLE_SCOPE);
+/** Whether a grant's scopes reach the calendar's events (`calendar.events`, or the full `calendar`). */
+export const grantsEvents = (scope: string) => scope.split(' ').some((s) => s === CALENDAR_EVENTS_SCOPE || s === CALENDAR_SCOPE);
+/** Whether a grant has the full `calendar` scope, so the driver can list the person's calendars. */
+export const grantsCalendarList = (scope: string) => scope.split(' ').includes(CALENDAR_SCOPE);
 /** How long a consent may take, from start to callback. */
 export const STATE_TTL_MS = 10 * 60_000;
 
 export interface GoogleClient { clientId: string; clientSecret: string }
+/**
+ * Google Calendar's OAuth client: GOOGLE_CALENDAR_CLIENT_ID / _SECRET when set (a project verified for the calendar
+ * scopes, apart from sign-in's), else sign-in's GOOGLE_CLIENT_ID / _SECRET. Null when neither pair is set.
+ */
+export function calendarClient(env: { GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_CALENDAR_CLIENT_ID?: string; GOOGLE_CALENDAR_CLIENT_SECRET?: string }): GoogleClient | null {
+  if (env.GOOGLE_CALENDAR_CLIENT_ID && env.GOOGLE_CALENDAR_CLIENT_SECRET) return { clientId: env.GOOGLE_CALENDAR_CLIENT_ID, clientSecret: env.GOOGLE_CALENDAR_CLIENT_SECRET };
+  return env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } : null;
+}
 /** `accountId`: the account whose Calendar object the connection goes to (platform.md §3.6); `userId`, its holder. */
 export interface OAuthState { accountId: string; userId: string; nonce: string; returnTo: string; exp: number }
 
@@ -54,8 +72,8 @@ export function openState(token: string, now = Date.now()): OAuthState | null {
  * `include_granted_scopes`: with it, Google also asks again for scopes the person granted before (the full `calendar`
  * scope of a CalDAV connection, unverified), and showed "Google hasn't verified this app" (2026-12-01).
  */
-export function consentUrl(clientId: string, redirectUri: string, state: string, loginHint?: string): string {
-  const q = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope: GOOGLE_SCOPE, access_type: 'offline', prompt: 'consent', state });
+export function consentUrl(clientId: string, redirectUri: string, state: string, loginHint?: string, scope = GOOGLE_SCOPE): string {
+  const q = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', scope, access_type: 'offline', prompt: 'consent', state });
   if (loginHint) q.set('login_hint', loginHint);
   return `${GOOGLE_AUTH}?${q}`;
 }
