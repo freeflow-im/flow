@@ -43,7 +43,8 @@ describe('the OAuth state', () => {
     const u = new URL(consentUrl(client.clientId, 'https://app.freeflow.im/v1/calendar/google/callback', 'st', 'ann@gmail.com'));
     expect(u.origin + u.pathname).toBe('https://accounts.google.com/o/oauth2/v2/auth');
     expect(Object.fromEntries(u.searchParams)).toMatchObject({ client_id: client.clientId, response_type: 'code', access_type: 'offline', prompt: 'consent', scope: GOOGLE_SCOPE, state: 'st', login_hint: 'ann@gmail.com' });
-    expect(GOOGLE_SCOPE.split(' ')).toEqual(['openid', 'email', 'https://www.googleapis.com/auth/calendar']);
+    // calendar.events, the scope approved for the OAuth project: never the full calendar scope ("unverified app").
+    expect(GOOGLE_SCOPE.split(' ')).toEqual(['openid', 'email', 'https://www.googleapis.com/auth/calendar.events']);
     expect(googlePrincipal('ann@gmail.com')).toBe('https://apidata.googleusercontent.com/caldav/v2/ann%40gmail.com/user');
   });
 
@@ -91,6 +92,8 @@ describe('the callback', () => {
     expect(await googleCallback({ error: 'access_denied', state: state() }, env, url, ok)).toBe('https://app.freeflow.im/calendar/?error=access_denied');
     expect(await googleCallback({ code: 'c', state: 'tampered.state' }, env, url, ok)).toBe('https://app.freeflow.im/calendar/?error=expired');
     expect(await googleCallback({ code: 'c', state: state() }, env, url, { ...ok, exchange: async () => ({ accessToken: 'at', expiresAt: 1, refreshToken: 'rt', idToken: 'idt', scope: 'openid email' }) })).toContain('error=scope_denied');
+    // An earlier grant's full calendar scope (include_granted_scopes) still reaches the events.
+    expect(await googleCallback({ code: 'c', state: state() }, env, url, { ...ok, exchange: async () => ({ accessToken: 'at', expiresAt: 1, refreshToken: 'rt', idToken: 'idt', scope: 'openid email https://www.googleapis.com/auth/calendar' }) })).toContain('connected=');
     expect(await googleCallback({ code: 'c', state: state() }, env, url, { ...ok, exchange: async () => ({ accessToken: 'at', expiresAt: 1, refreshToken: null, idToken: 'idt', scope: GOOGLE_SCOPE }) })).toContain('error=no_refresh_token');
     expect(await googleCallback({ code: 'c', state: state() }, env, url, { ...ok, connect: async () => { throw new ApiError(422, 'connect_failed', 'x'); } })).toContain('error=connect_failed');
     expect(await googleCallback({ code: 'c', state: state() }, { WEB_URL_BASE: 'https://app.freeflow.im' } as never, url, ok)).toContain('error=google_disabled');

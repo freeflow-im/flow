@@ -143,7 +143,7 @@ export function createMockApi(empty = false, staleGoogle = false) {
       let account = state.accounts.find((a) => a.kind === 'google' && a.email === email);
       if (account) account.status = 'ok';
       else {
-        account = { id: `google-${Date.now().toString(36)}`, kind: 'google', email, displayName: 'Ann (Google)', server: { url: `https://apidata.googleusercontent.com/caldav/v2/${encodeURIComponent(email)}/user`, username: email }, status: 'ok' };
+        account = { id: `google-${Date.now().toString(36)}`, kind: 'google', email, displayName: 'Ann (Google)', server: { url: 'https://www.googleapis.com/calendar/v3/', username: email }, status: 'ok' };
         state.accounts.push(account);
         state.calendars.push({ id: `${account.id}-primary`, accountId: account.id, name: email, color: '#039be5', timezone: null, role: 'owner', hidden: false, isDefault: false, syncedAt: new Date().toISOString() },
           { id: `${account.id}-holidays`, accountId: account.id, name: 'Holidays in United States', color: '#0b8043', timezone: null, role: 'reader', hidden: false, isDefault: false, syncedAt: new Date().toISOString() });
