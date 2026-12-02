@@ -93,6 +93,13 @@ export function addressOf(ref: ReferenceTarget | null | undefined, fileKind?: st
   return declared ? declared.replace('{id}', id) : null;
 }
 
+/**
+ * A channel's absolute link in the web client: `<origin>/chat/?open=channel:<id>` (web lib/chatIntents.ts reads it). The
+ * origin is the server's canonical one (its FLOW_WEB_URL), never a client's idea of it, so agents can hand it on as is.
+ */
+export const channelWebUrl = (origin: string, channelId: string): string =>
+  `${origin.replace(/\/+$/, '')}${APP_PAGES.chat}?open=channel:${encodeURIComponent(channelId)}`;
+
 /** Chat's page for another app's suite bar: `/chat/?open=<page>`. */
 export const chatPageAddress = (page: ChatPage): string => `${APP_PAGES.chat}?open=${page}`;
 

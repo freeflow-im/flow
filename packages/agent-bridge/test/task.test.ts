@@ -138,6 +138,12 @@ describe('startTask — a successful handoff', () => {
     expect(conv.queue[0].threadRootId).toBeNull();
   });
 
+  it('hands back the channel’s web link when the server sent one (task #71)', async () => {
+    const webUrl = 'https://app.freeflow.im/chat/?open=channel:task-81';
+    const out = await start(bridge([channel({ webUrl })]));
+    expect(out).toEqual({ ok: true, note: `task run queued in #task-81 (link: ${webUrl})` });
+  });
+
   it('posts a provenance notice naming the source channel and requester', async () => {
     const b = bridge([channel(), channel({ id: 'general', name: 'general', createdBy: HUMAN })]);
     await start(b);

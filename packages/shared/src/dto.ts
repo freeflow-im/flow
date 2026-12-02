@@ -514,6 +514,11 @@ export interface ChannelDTO {
   huddleParticipants?: HuddleParticipantDTO[];
   /** For kind `meeting` only: the meeting whose chat this is (clients show its title as the channel's name). */
   meeting?: { code: string; title: string };
+  /**
+   * The channel's link in the web client, on the server's canonical origin (`channelWebUrl`). Set on the list, create
+   * and join answers (task #71) so an agent hands people a link that works instead of inventing one.
+   */
+  webUrl?: string;
 }
 
 export interface ReactionAggDTO {

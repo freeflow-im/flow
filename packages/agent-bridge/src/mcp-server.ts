@@ -15,7 +15,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import type { ArtifactDTO, MessagePage, WorkspaceMemberDTO } from '@flow/shared';
+import type { ArtifactDTO, ChannelDTO, MessagePage, WorkspaceMemberDTO } from '@flow/shared';
 import { FlowApi, FlowApiError, type MessageSearchHit } from './api.js';
 import { attachmentFilename, formatAttachments } from './attachments.js';
 import { deliverArtifact, deliveryId, inlineArtifactFile } from './artifact-delivery.js';
@@ -35,6 +35,17 @@ interface JsonRpcRequest {
 /** How a channel is named in tool output — DMs have no name, only a kind. */
 const channelLabel = (c: { name: string | null; kind: string }): string =>
   c.name ? `#${c.name}` : `(${c.kind})`;
+
+/** One list_channels line: id, label, flags, parent (by name, so the nesting reads without cross-referencing ids),
+ * topic, and the server's link to the channel when it sends one (task #71) — the URL to hand people, never a made-up one. */
+export function channelListLine(
+  c: Pick<ChannelDTO, 'id' | 'name' | 'kind' | 'isPrivate' | 'isMember' | 'parentId' | 'topic' | 'webUrl'>,
+  labelById: Map<string, string>,
+): string {
+  const flags = [c.isPrivate ? 'private' : 'public', c.isMember ? 'member' : 'not-member'].join(', ');
+  const under = c.parentId ? `  under ${labelById.get(c.parentId) ?? c.parentId}` : '';
+  return `${c.id}  ${channelLabel(c)}  [${flags}]${under}${c.topic ? ` — ${c.topic}` : ''}${c.webUrl ? `  ${c.webUrl}` : ''}`;
+}
 
 /** One member as a `list_users` line. The email is member-visible data the
  * members API already returns to anyone in the workspace (#488) — carrying it
@@ -165,7 +176,7 @@ export const BUILT_IN_TOOLS: McpToolEntry[] = [
   },
   {
     name: 'list_channels',
-    description: 'List channels in the workspace (id, name, kind, private/member flags, topic).',
+    description: 'List channels in the workspace (id, name, kind, private/member flags, topic, and the channel’s web link). When someone needs a link to a channel, give them that link exactly as listed — never build a channel URL yourself.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -176,7 +187,7 @@ export const BUILT_IN_TOOLS: McpToolEntry[] = [
   },
   {
     name: 'join_channel',
-    description: 'Join a public channel by id (required before reading or posting in channels you are not a member of).',
+    description: 'Join a public channel by id (required before reading or posting in channels you are not a member of). Returns the channel’s web link.',
     inputSchema: {
       type: 'object',
       properties: { channelId: { type: 'string', description: 'Channel id to join.' } },
@@ -230,7 +241,7 @@ export const BUILT_IN_TOOLS: McpToolEntry[] = [
   {
     name: 'create_channel',
     description:
-      'Create a new channel in the workspace and join it. Names are lowercase letters, digits, - and _ (max 80 chars). Returns the new channel id — use it with invite_to_channel and send_message.',
+      'Create a new channel in the workspace and join it. Names are lowercase letters, digits, - and _ (max 80 chars). Returns the new channel id — use it with invite_to_channel and send_message — and its web link, the URL to give people for it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -674,16 +685,7 @@ export async function runMcpServer(): Promise<void> {
       case 'list_channels': {
         const channels = await api.listChannels(workspaceId);
         const labelById = new Map(channels.map((c) => [c.id, channelLabel(c)]));
-        const lines = channels
-          .filter((c) => !c.archivedAt)
-          .map((c) => {
-            const flags = [c.isPrivate ? 'private' : 'public', c.isMember ? 'member' : 'not-member'].join(', ');
-            const label = channelLabel(c);
-            // Show the parent by name so an agent can see the nesting without
-            // cross-referencing ids itself.
-            const under = c.parentId ? `  under ${labelById.get(c.parentId) ?? c.parentId}` : '';
-            return `${c.id}  ${label}  [${flags}]${under}${c.topic ? ` — ${c.topic}` : ''}`;
-          });
+        const lines = channels.filter((c) => !c.archivedAt).map((c) => channelListLine(c, labelById));
         return toolText(lines.length ? lines.join('\n') : 'no channels');
       }
       case 'list_users': {
@@ -691,8 +693,8 @@ export async function runMcpServer(): Promise<void> {
         return toolText(members.map(memberLine).join('\n'));
       }
       case 'join_channel': {
-        await api.joinChannel(String(args.channelId ?? ''));
-        return toolText('joined');
+        const joined = (await api.joinChannel(String(args.channelId ?? ''))) as { webUrl?: unknown } | null;
+        return toolText(typeof joined?.webUrl === 'string' ? `joined — link: ${joined.webUrl}` : 'joined');
       }
       case 'leave_channel': {
         await api.leaveChannel(String(args.channelId ?? ''));
@@ -739,7 +741,8 @@ export async function runMcpServer(): Promise<void> {
             : undefined;
           const nested = created.parentId ? ` — under ${parentLabel ?? created.parentId}` : '';
           return toolText(
-            `created #${created.name} (id ${created.id})${created.isPrivate ? ' — private' : ''}${nested}; you are a member`,
+            `created #${created.name} (id ${created.id})${created.isPrivate ? ' — private' : ''}${nested}; you are a member` +
+              (created.webUrl ? `\nlink: ${created.webUrl}` : ''),
           );
         } catch (err) {
           if (err instanceof FlowApiError && err.code === 'channel_exists') {
@@ -750,7 +753,7 @@ export async function runMcpServer(): Promise<void> {
               .catch(() => undefined);
             return toolText(
               existing
-                ? `a channel named #${name} already exists (id ${existing.id}) — use it instead of creating one`
+                ? `a channel named #${name} already exists (id ${existing.id}${existing.webUrl ? `, link ${existing.webUrl}` : ''}) — use it instead of creating one`
                 : `a channel named #${name} already exists`,
               true,
             );
