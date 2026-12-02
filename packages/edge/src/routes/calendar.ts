@@ -5,7 +5,7 @@
 // request logs one timing line here, not in the object (as Mail's: a line logged in an object reaches `wrangler tail` late).
 import { Hono, type Context } from 'hono';
 import type { Calendar, GoogleGrant } from '../calendar/object';
-import { consentUrl, exchangeCode, grantsEvents, openState, returnUrl, sealState, type GoogleClient, type Tokens } from '../calendar/google';
+import { calendarClient, consentUrl, exchangeCode, googleScope, grantsCalendarList, grantsEvents, openState, returnUrl, sealState, type GoogleClient, type Tokens } from '../calendar/google';
 import { TIMING_HEADER, lookupProvider, timingLine } from '../calendar/rules';
 import { dohResolver } from '../directory/dns';
 import { parseParts, rayOf, requestRecord, serverTiming } from '../perf';
@@ -20,6 +20,12 @@ export interface CalendarRouteEnv extends AuthEnv {
   CALENDAR_ALLOW_INSECURE?: string;
   /** Google's OAuth client secret (GOOGLE_CLIENT_ID is the sign-in's): Google Calendar. A secret. */
   GOOGLE_CLIENT_SECRET?: string;
+  /** Google Calendar's own OAuth client (calendar.md §13.4); unset, sign-in's client serves Calendar too. */
+  GOOGLE_CALENDAR_CLIENT_ID?: string;
+  /** A secret, with GOOGLE_CALENDAR_CLIENT_ID. */
+  GOOGLE_CALENDAR_CLIENT_SECRET?: string;
+  /** `full`: ask for the full `calendar` scope too, so every calendar is listed (the client must be verified for it). */
+  GOOGLE_CALENDAR_SCOPE?: string;
   /** Overrides the callback's address (`<Worker origin>/v1/calendar/google/callback`): local dev, where the Worker is localhost:18799. */
   GOOGLE_REDIRECT_URL?: string;
 }
@@ -38,7 +44,7 @@ calendarRoutes.get('/v1/calendar/providers', async (c) => {
   return c.json(await lookupProvider(c.req.query('email') ?? '', dohResolver(c.env.DNS_RESOLVER_URL || 'https://cloudflare-dns.com/dns-query')));
 });
 
-const googleClient = (env: CalendarRouteEnv): GoogleClient | null => (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } : null);
+const googleClient = (env: CalendarRouteEnv): GoogleClient | null => calendarClient(env);
 const redirectUri = (env: CalendarRouteEnv, url: string) => env.GOOGLE_REDIRECT_URL || `${new URL(url).origin}/v1/calendar/google/callback`;
 const withParam = (to: string, key: string, value: string) => { const u = new URL(to); u.searchParams.set(key, value); return u.href; };
 
@@ -51,7 +57,7 @@ calendarRoutes.get('/v1/calendar/google/start', async (c) => {
   const returnTo = returnUrl(c.req.query('return'), c.env.WEB_URL_BASE, new URL(c.req.url).origin, c.env.CALENDAR_ALLOW_INSECURE === '1');
   c.header('Cache-Control', 'no-store');
   console.log(timingLine('GET', c.req.url, 200, Date.now() - started, null));
-  return c.json({ url: consentUrl(client.clientId, redirectUri(c.env, c.req.url), sealState({ accountId: who.account.id, userId: who.user.id, returnTo }), c.req.query('email') || undefined) });
+  return c.json({ url: consentUrl(client.clientId, redirectUri(c.env, c.req.url), sealState({ accountId: who.account.id, userId: who.user.id, returnTo }), c.req.query('email') || undefined, googleScope(c.env.GOOGLE_CALENDAR_SCOPE)) });
 });
 
 export interface CallbackDeps {
@@ -78,7 +84,7 @@ export async function googleCallback(query: { code?: string; state?: string; err
     if (!grantsEvents(tokens.scope)) return withParam(state.returnTo, 'error', 'scope_denied');
     if (!tokens.refreshToken || !tokens.idToken) return withParam(state.returnTo, 'error', 'no_refresh_token');
     const who = await deps.profile(tokens.idToken, client.clientId);
-    const { id } = await deps.connect({ accountId: state.accountId, userId: state.userId }, { email: who.email, displayName: who.name ?? '', refreshToken: tokens.refreshToken, accessToken: tokens.accessToken, expiresAt: tokens.expiresAt });
+    const { id } = await deps.connect({ accountId: state.accountId, userId: state.userId }, { email: who.email, displayName: who.name ?? '', refreshToken: tokens.refreshToken, accessToken: tokens.accessToken, expiresAt: tokens.expiresAt, listAll: grantsCalendarList(tokens.scope) });
     return withParam(state.returnTo, 'connected', id);
   } catch (err) {
     return withParam(state.returnTo, 'error', err instanceof ApiError && /^[a-z_]{1,40}$/.test(err.code) ? err.code : 'server_error');

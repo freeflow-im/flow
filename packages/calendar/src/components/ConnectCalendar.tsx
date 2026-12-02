@@ -22,9 +22,6 @@ export function ConnectCalendar({ onAdd }: { onAdd(kind: ConnectKind): void }) {
         <ul className="flex flex-col gap-2 text-left">
           {OPTIONS.map((o) => (
             <li key={o.kind}>
-              {o.kind === 'google' && (
-                <p className="mb-1.5 px-1 text-[12px] leading-snug text-muted">FreeFlow shows your main Google calendar.</p>
-              )}
               <button type="button" onClick={() => onAdd(o.kind)} className="flex w-full items-center justify-between rounded-xl border border-hairline px-4 py-3 text-left hover:bg-hover">
                 <span className="shrink-0 whitespace-nowrap font-medium text-ink">{o.name}</span>
                 <span className="ml-3 text-right text-[13px] text-muted">{o.note}</span>

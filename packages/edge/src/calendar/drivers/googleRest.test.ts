@@ -283,4 +283,33 @@ describe('Google calendars added by ID', () => {
     expect(list[2].href).toContain('en.usa%23holiday%40group.v.calendar.google.com');
     expect(await codeOf(d.calendar('gone@group.calendar.google.com'))).toBe('not_found');
   });
+
+  it('with the full calendar scope, lists the calendar list (primary first, free/busy-only left out) and still the added ones', async () => {
+    const seen: string[] = [];
+    const pages = [
+      { items: [
+        { id: 'team@group.calendar.google.com', summary: 'Team', summaryOverride: 'My team', accessRole: 'writer', backgroundColor: '#33b679', timeZone: 'America/New_York' },
+        { id: ME, summary: ME, accessRole: 'owner', primary: true, timeZone: 'America/Los_Angeles' },
+      ], nextPageToken: 'p2' },
+      { items: [
+        { id: 'ben@example.com', summary: 'Ben', accessRole: 'freeBusyReader' },
+        { id: 'en.usa#holiday@group.v.calendar.google.com', summary: 'Holidays in United States', accessRole: 'reader' },
+      ] },
+    ];
+    const fetchFn = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      seen.push(url.pathname + (url.searchParams.get('pageToken') ? `?${url.searchParams.get('pageToken')}` : ''));
+      if (url.pathname.endsWith('/users/me/calendarList')) return new Response(JSON.stringify(pages[url.searchParams.get('pageToken') ? 1 : 0]), { status: 200 });
+      const id = decodeURIComponent(/\/calendars\/([^/]+)\/events$/.exec(url.pathname)?.[1] ?? '');
+      return id === 'extra@group.calendar.google.com' ? new Response(JSON.stringify({ summary: 'Extra', accessRole: 'reader', items: [] }), { status: 200 }) : new Response('{}', { status: 404 });
+    }) as typeof fetch;
+    const d = new GoogleRest({ email: ME, listAll: true, calendarIds: ['team@group.calendar.google.com', 'extra@group.calendar.google.com'], credential: credential().c, fetch: fetchFn });
+    const list = await d.calendars();
+    expect(list.map((c) => [c.name, c.role, c.color])).toEqual([[ME, 'owner', null], ['My team', 'writer', '#33b679'], ['Holidays in United States', 'reader', null], ['Extra', 'reader', null]]);
+    expect(list[0].href).toBe(googleCalendarHref(ME));
+    expect(list[1].timezone).toBe('America/New_York');
+    // Two pages of the list; the team calendar, already listed, is not opened again; the extra one is.
+    expect(seen.filter((p) => p.includes('calendarList'))).toHaveLength(2);
+    expect(seen.filter((p) => p.includes('/events'))).toEqual([`/calendar/v3/calendars/${encodeURIComponent('extra@group.calendar.google.com')}/events`]);
+  });
 });

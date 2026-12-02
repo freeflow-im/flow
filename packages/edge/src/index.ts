@@ -90,6 +90,12 @@ export interface Env extends ProxyEnv, AuthEnv {
   JOBS_ACK_DELAY_SECONDS?: string;
   /** Google Calendar's OAuth client secret (with GOOGLE_CLIENT_ID). A secret; unset turns Google Calendar off. */
   GOOGLE_CLIENT_SECRET?: string;
+  /** Google Calendar's own OAuth client (calendar.md §13.4), apart from sign-in's; unset, sign-in's serves Calendar. */
+  GOOGLE_CALENDAR_CLIENT_ID?: string;
+  /** A secret, with GOOGLE_CALENDAR_CLIENT_ID. */
+  GOOGLE_CALENDAR_CLIENT_SECRET?: string;
+  /** `full`: Google Calendar asks for the full `calendar` scope too and lists every calendar (calendar.md §13.4). */
+  GOOGLE_CALENDAR_SCOPE?: string;
   /** The OAuth callback's address when it is not the Worker's own origin (local dev). */
   GOOGLE_REDIRECT_URL?: string;
   /** Seals Chat's messages and files, and the passwords of mail and calendar accounts (org/crypto). A secret. */

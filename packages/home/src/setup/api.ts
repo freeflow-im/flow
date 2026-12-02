@@ -56,7 +56,8 @@ export const setupApi = {
   /** Which linked mailbox coworkers see (platform.md §3.2), for a person with no hosted address. */
   setAddress: (org: string, address: string | null) => request<unknown>('PUT', `${ws(org)}/me/address`, { address }),
   /** Whether this server has Google sign-in for calendars (its client id). */
-  googleAvailable: async () => !!(await request<{ google?: boolean }>('GET', '/v1/config').catch(() => ({ google: false }))).google,
+  // Google Calendar can connect (`googleCalendar`; a server from before it says only `google`, sign-in's client).
+  googleAvailable: async () => { const c = await request<{ google?: boolean; googleCalendar?: boolean }>('GET', '/v1/config').catch(() => ({ google: false, googleCalendar: false })); return !!(c.googleCalendar ?? c.google); },
 
   assistant: async (org: string) => (await request<{ definition: AgentDefinitionDTO }>('GET', `${ws(org)}/assistant/definition`)).definition,
   nameAssistant: async (org: string, name: string) => (await request<{ definition: AgentDefinitionDTO }>('PUT', `${ws(org)}/assistant/definition`, { name })).definition,

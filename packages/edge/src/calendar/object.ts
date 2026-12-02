@@ -25,7 +25,7 @@ import { Hono, type Context } from 'hono';
 import { ApiError } from '../errors';
 import { decryptBlob, encryptBlob } from '../org/crypto/index';
 import { CalDav, type Credential, type Discovery, type Driver, type Interval, type RemoteCalendar } from './drivers/caldav';
-import { refreshAccess, type GoogleClient } from './google';
+import { calendarClient, refreshAccess, type GoogleClient } from './google';
 import { GOOGLE_API, GoogleRest, googleCalendarHref, googleCalendarIdOf, isGoogleRest } from './drivers/googleRest';
 import { DAY_MS, deleteFromEvent, editEvent, itipReply, itipRequest, newEvent, organizerOf, parseInstant, parseRid, respondTo, type Fields, type Scope, type WriteContext } from './ical';
 import { ACCOUNT_PARAM, ITIP_METHODS, acceptCancel, acceptReply, acceptRequest, attendeeAddresses, decide, markAccounts, platformAttendees, summaryOf, type ItipMethodIn, type ResolvedAttendee } from './itip';
@@ -52,6 +52,8 @@ export interface CalendarEnv extends MailEnv {
   /** Google's OAuth client (the Worker's): refreshing a Google account's access token. */
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_CALENDAR_CLIENT_ID?: string;
+  GOOGLE_CALENDAR_CLIENT_SECRET?: string;
   /** The person's Mail object (the same user id names both): invitations' parts, and iMIP sent from their mail accounts. */
   MAIL?: DurableObjectNamespace<import('../imap/object').Mail>;
   /** The organization's event log: native calendars' `calendar.event.*` (platform.md §5.2, phase 4.1). */
@@ -112,15 +114,16 @@ const BOOK_SYNC_MAX_AGE_MS = 2 * 60_000;
 const BOOK_SYNC_WAIT_MS = 8_000;
 
 /** A Google account as the callback hands it over (routes/calendar.ts): who, and the tokens the consent gave. */
-export interface GoogleGrant { email: string; displayName: string; refreshToken: string; accessToken: string; expiresAt: number }
+/** `listAll`: the grant has the full `calendar` scope, so the account lists every calendar (calendar.md §13.4). */
+export interface GoogleGrant { email: string; displayName: string; refreshToken: string; accessToken: string; expiresAt: number; listAll?: boolean }
 
 interface AccountRow {
   id: string; kind: string; email: string; display_name: string; server: string; secret: ArrayBuffer; key_id: string;
   status: string; status_message: string | null; created_at: number; calendars_at: number;
 }
 /** `googleCalendars`: a Google REST account's calendars added by id, beside its primary one (calendar.md §13). */
-interface ServerState { url: string; username: string; principal: string; home: string; addresses: string[]; outbox: string | null; googleCalendars?: string[] }
-export interface CalendarAccount { id: string; kind: 'caldav' | 'google' | 'native'; email: string; displayName: string; server?: { url: string; username: string }; status: 'ok' | 'auth_failed' | 'connect_failed'; statusMessage?: string; googleCalendars?: { id: string; name: string | null }[] }
+interface ServerState { url: string; username: string; principal: string; home: string; addresses: string[]; outbox: string | null; googleCalendars?: string[]; googleListAll?: boolean }
+export interface CalendarAccount { id: string; kind: 'caldav' | 'google' | 'native'; email: string; displayName: string; server?: { url: string; username: string }; status: 'ok' | 'auth_failed' | 'connect_failed'; statusMessage?: string; googleCalendars?: { id: string; name: string | null }[]; googleListAll?: boolean }
 export interface CalendarInfo { id: string; accountId: string; name: string; color: string; timezone: string | null; role: 'owner' | 'writer' | 'reader'; hidden: boolean; isDefault: boolean; syncedAt: string | null }
 
 /** Where a request's time went, for its log line: talking to calendar servers; and whose request it is (an event's actor). */
@@ -417,7 +420,7 @@ export class Calendar extends DurableObject<CalendarEnv> {
   }
   private toAccount(r: AccountRow): CalendarAccount {
     const s = this.serverOf(r);
-    return { id: r.id, kind: r.kind as CalendarAccount['kind'], email: r.email, displayName: r.display_name, ...(r.kind === 'native' ? {} : { server: { url: s.url, username: s.username } }), status: r.status as CalendarAccount['status'], ...(r.status_message ? { statusMessage: r.status_message } : {}), ...(r.kind === 'google' && isGoogleRest(s.url) ? { googleCalendars: (s.googleCalendars ?? []).map((id) => ({ id, name: this.store.calendarsOf(r.id).find((c) => c.href === googleCalendarHref(id))?.name ?? null })) } : {}) };
+    return { id: r.id, kind: r.kind as CalendarAccount['kind'], email: r.email, displayName: r.display_name, ...(r.kind === 'native' ? {} : { server: { url: s.url, username: s.username } }), status: r.status as CalendarAccount['status'], ...(r.status_message ? { statusMessage: r.status_message } : {}), ...(r.kind === 'google' && isGoogleRest(s.url) && s.googleListAll ? { googleListAll: true } : {}), ...(r.kind === 'google' && isGoogleRest(s.url) ? { googleCalendars: (s.googleCalendars ?? []).map((id) => ({ id, name: this.store.calendarsOf(r.id).find((c) => c.href === googleCalendarHref(id))?.name ?? null })) } : {}) };
   }
   private password(r: AccountRow): string { return decryptBlob(Buffer.from(r.secret), r.key_id).toString('utf8'); }
   private setStatus(id: string, status: CalendarAccount['status'], message: string | null): void {
@@ -435,8 +438,9 @@ export class Calendar extends DurableObject<CalendarEnv> {
     return new CalDav({ url, credential, allowInsecure: this.allowInsecure, onTime: (ms) => { const t = timing.getStore(); if (t) t.server += ms; } });
   }
   private googleClient(): GoogleClient {
-    if (!this.env.GOOGLE_CLIENT_ID || !this.env.GOOGLE_CLIENT_SECRET) throw calendarError(503, 'google_disabled', 'Google Calendar is not configured on this server');
-    return { clientId: this.env.GOOGLE_CLIENT_ID, clientSecret: this.env.GOOGLE_CLIENT_SECRET };
+    const client = calendarClient(this.env);
+    if (!client) throw calendarError(503, 'google_disabled', 'Google Calendar is not configured on this server');
+    return client;
   }
   /** An account's credential: its password, or (Google) an access token from its sealed refresh token, kept for its hour. */
   private credentialOf(r: AccountRow): Credential {
@@ -464,12 +468,12 @@ export class Calendar extends DurableObject<CalendarEnv> {
    */
   private driverOf(r: AccountRow): Driver {
     const s = this.serverOf(r);
-    if (r.kind === 'google' && isGoogleRest(s.url)) return this.googleRest(r.email, this.credentialOf(r), s.googleCalendars);
+    if (r.kind === 'google' && isGoogleRest(s.url)) return this.googleRest(r.email, this.credentialOf(r), s.googleCalendars, s.googleListAll);
     return this.driver(s.home || s.url, this.credentialOf(r));
   }
-  private googleRest(email: string, credential: Credential, calendarIds?: string[]): GoogleRest {
+  private googleRest(email: string, credential: Credential, calendarIds?: string[], listAll?: boolean): GoogleRest {
     if (credential.kind !== 'bearer') throw calendarError(500, 'server_error', 'A Google account needs an access token');
-    return new GoogleRest({ email, credential, calendarIds, onTime: (ms) => { const t = timing.getStore(); if (t) t.server += ms; } });
+    return new GoogleRest({ email, credential, calendarIds, listAll, onTime: (ms) => { const t = timing.getStore(); if (t) t.server += ms; } });
   }
   /** A Google account on the REST driver, for the routes that add and remove its calendars by id. */
   private googleRestAccount(id: string): { r: AccountRow; s: ServerState } {
@@ -624,8 +628,8 @@ export class Calendar extends DurableObject<CalendarEnv> {
     const found = await d.discover();
     const before = existing ? this.serverOf(existing) : null;
     const keep = before && isGoogleRest(before.url) ? before.googleCalendars ?? [] : [];
-    const server: ServerState = { url, username: email, principal: found.principal, home: found.home, addresses: [...new Set([email, ...found.addresses])], outbox: null, ...(keep.length ? { googleCalendars: keep } : {}) };
-    const calendars = await this.googleRest(email, this.credentialOf(pending), keep).calendars();
+    const server: ServerState = { url, username: email, principal: found.principal, home: found.home, addresses: [...new Set([email, ...found.addresses])], outbox: null, ...(keep.length ? { googleCalendars: keep } : {}), ...(g.listAll ? { googleListAll: true } : {}) };
+    const calendars = await this.googleRest(email, this.credentialOf(pending), keep, g.listAll).calendars();
     if (existing) {
       this.sql.exec("UPDATE accounts SET server = ?, secret = ?, key_id = ?, status = 'ok', status_message = NULL WHERE id = ?", JSON.stringify(server), pending.secret, pending.key_id, id);
     } else {
