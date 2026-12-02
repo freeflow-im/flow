@@ -68,6 +68,69 @@ describe('upload from an agent', () => {
   });
 });
 
+describe('a picture from an agent', () => {
+  /** A JPEG's first bytes: enough for its type (the magic number) and its size (the SOF0 frame header), 64×48. */
+  const jpeg = () => {
+    const sof = [0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x30, 0x00, 0x40, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01];
+    return new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, ...Buffer.from('JFIF\0'), 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, ...sof, 0xff, 0xd9]);
+  };
+
+  it('puts a local jpg on a slide in one upload, with no file left in the library', async () => {
+    const server = createMcpServer(hub.forUser('u1'), { bundle: () => ({ js: '', css: '', hash: 'x' }), publicUrl: base, version: 2 });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    const client = new Client({ name: 'test', version: '0' });
+    await client.connect(b);
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const r = await client.callTool({ name, arguments: args });
+      return { isError: r.isError === true, data: r.structuredContent as Record<string, unknown> };
+    };
+    const { data } = await call('upload_local_image', { file_name: 'photo.jpg' });
+    expect(data.upload_url).toMatch(new RegExp(`^${base}/plugin/import\\?ticket=[\\w-]+&as=image$`));
+    expect(data.example).toContain('--data-binary @"/path/to/photo.jpg"');
+
+    // curl's default content type says nothing about the picture: the bytes tell it.
+    const up = await fetch(String(data.upload_url), { method: 'POST', body: jpeg(), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+    expect(up.status).toBe(200);
+    const image = (await up.json()) as { src: string; type: string; width: number; height: number };
+    expect(image).toMatchObject({ type: 'image/jpeg', width: 64, height: 48 });
+    expect(image.src).toMatch(/^\/api\/images\/[\w-]+$/);
+    expect((await fetch(String(data.upload_url), { method: 'POST', body: jpeg() })).status).toBe(401);
+
+    await call('create_deck', { title: 'Tour', slides: [{ title: 'Tour' }] });
+    expect((await call('edit_elements', { slide: 1, set: [{ type: 'image', src: image.src, x: 100, y: 100, w: 320, h: 240 }] })).isError).toBe(false);
+    const deck = JSON.stringify((await call('read_deck', {})).data);
+    expect(deck).toContain(image.src);
+
+    // The same address works in a document, a cell and on a whiteboard.
+    await call('create_doc', { title: 'Notes' });
+    expect((await call('insert_image', { src: image.src })).isError).toBe(false);
+    expect(JSON.stringify((await call('read_doc', {})).data)).toContain(image.src);
+    await call('create_sheet', { title: 'Sheet' });
+    expect((await call('set_cell_image', { range: 'A1', url: image.src })).isError).toBe(false);
+    const board = (await call('create_whiteboard', { title: 'Board' })).data!.whiteboard as { id: string };
+    expect((await call('edit_whiteboard', { board_id: board.id, set: [{ type: 'image', src: image.src, x: 10, y: 10, w: 64, h: 48 }] })).isError).toBe(false);
+    expect(JSON.stringify((await call('read_whiteboard', { board_id: board.id })).data)).toContain(image.src);
+
+    // No helper file: the picture is not among the stored files.
+    expect(hub.files.list('u1')).toEqual([]);
+    await client.close();
+  });
+
+  it('refuses bytes that are not a picture', async () => {
+    const server = createMcpServer(hub.forUser('u1'), { bundle: () => ({ js: '', css: '', hash: 'x' }), publicUrl: base, version: 2 });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    const client = new Client({ name: 'test', version: '0' });
+    await client.connect(b);
+    const r = await client.callTool({ name: 'upload_local_image', arguments: {} });
+    const up = await fetch(String((r.structuredContent as { upload_url: string }).upload_url), { method: 'POST', body: '%PDF-1.7' });
+    expect(up.status).toBe(400);
+    expect(((await up.json()) as { error: string }).error).toContain('not a PNG, JPEG, GIF or WebP');
+    await client.close();
+  });
+});
+
 describe('import from the app', () => {
   it('accepts a Word file with a fresh ticket, once, and opens the result', async () => {
     const docx = await buildDocx('<w:p><w:r><w:t>Hello from Word</w:t></w:r></w:p>');

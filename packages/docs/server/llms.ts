@@ -72,6 +72,7 @@ That returns a new \`access_token\` and a new \`refresh_token\`. Replace the sav
 
 - Files: list, open, create, rename, delete and import (from a web address) documents, Markdown files, spreadsheets, presentations and stored files.
 - Local files: \`upload_file\` returns a one-time address; POST the file's bytes to it (\`curl --data-binary @file <address>\`). Use it for files on the agent's own disk.
+- Local pictures for slides, documents, cells and whiteboards: \`upload_local_image\` returns a one-time address the same way; the answer to the POST is the picture's \`/api/images/<id>\` address, to use as its \`src\`. No file is added to the library.
 - Folders: \`list_files\` shows each file's folder and the folders there are; \`create_folder\` and \`move_file\` organize them, and \`upload_file\` can upload into one.
 - Documents and Markdown: read as numbered blocks; insert, replace and delete blocks; replace text; format text and blocks; page setup.
 - Spreadsheets: read and write ranges (formulas included), insert and delete rows and columns, sort, filter, format, freeze panes, tabs.

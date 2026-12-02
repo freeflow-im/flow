@@ -58,7 +58,7 @@ export function suiteHub(opts: FileHubOptions, appUrl: string): FileHub {
   return hub;
 }
 
-/** An agent's upload (upload_file's address): the ticket in the address is the credential. */
+/** An agent's upload (upload_file's or upload_local_image's address): the ticket in the address is the credential. */
 export async function handleMcpImport(request: Request, hub: FileHub): Promise<Response> {
   if (request.method !== 'POST') return json(405, { error: 'POST the file’s bytes.' }, { allow: 'POST' });
   const url = new URL(request.url);
@@ -70,6 +70,8 @@ export async function handleMcpImport(request: Request, hub: FileHub): Promise<R
   if (bytes.length > limit) return json(413, { error: `This file must be under ${limit / 1024 / 1024} MB.` });
   try {
     const service = hub.forUser(ticket.userId, ticket.orgId ?? null);
+    // as=image: a picture for a slide, document, cell or whiteboard (upload_local_image's address), stored as a picture, not a file.
+    if (url.searchParams.get('as') === 'image') return json(200, await service.storeUploadedImage(bytes));
     const r = await service.importFile(bytes, name, url.searchParams.get('title') ?? undefined, ticket.folder);
     service.setOpen({ kind: r.file.kind, id: r.file.id });
     return json(200, r);

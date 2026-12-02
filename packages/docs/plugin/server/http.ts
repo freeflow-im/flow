@@ -338,6 +338,8 @@ export function createPluginHandler(opts: PluginServerOptions): PluginHandler {
           const service = hub.forUser(userId);
           const bytes = Buffer.concat(chunks);
           const name = url.searchParams.get('name') ?? undefined;
+          // as=image: a picture from an agent's own computer (upload_local_image's address), stored as a picture, not a file.
+          if (url.searchParams.get('as') === 'image') return json(res, 200, await service.storeUploadedImage(bytes));
           // image=1: a picture for a document, slide or cell (an edit from the image editor), stored as one.
           if (url.searchParams.get('image')) return json(res, 200, { src: await service.storeImage(String(req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase(), bytes) });
           // replace=<id>: an edited picture from the image editor, saved over the stored one.
