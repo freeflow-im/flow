@@ -371,6 +371,29 @@ export function createMockApi(empty = false) {
         }
         return { status: 200, json: { ok: true } };
       }
+      // Drafts (docs/specs/mail-api.md, Drafts): a save appends a new copy and deletes the one it replaces.
+      if (rest === 'drafts' && method === 'POST') {
+        const s = body as { to: { name: string; address: string }[]; cc?: { name: string; address: string }[]; bcc?: { name: string; address: string }[]; subject: string; html: string; text?: string; inReplyTo?: string; references?: string[]; replacesDraft?: { folder: string; uid: number } };
+        const folder = b.folders.find((f) => f.specialUse === 'drafts')!.path;
+        const uid = b.nextUid++;
+        const messageId = `<draft${uid}@mock.test>`;
+        b.messages.push({
+          uid, folder, messageId,
+          from: { name: b.account.displayName, address: b.account.email },
+          to: s.to ?? [], cc: s.cc ?? [], bcc: s.bcc ?? [], replyTo: [],
+          subject: s.subject ?? '', snippet: (s.text ?? '').slice(0, 160), date: new Date().toISOString(),
+          seen: true, flagged: false, answered: false, hasAttachments: false, size: (s.html ?? '').length,
+          inReplyTo: s.inReplyTo ?? null, references: s.references ?? [], html: s.html ?? '', text: s.text ?? null, attachments: [],
+        });
+        const old = s.replacesDraft && b.messages.find((x) => x.folder === s.replacesDraft!.folder && x.uid === s.replacesDraft!.uid);
+        if (old) b.messages.splice(b.messages.indexOf(old), 1);
+        return { status: 201, json: { ok: true, folder, uid, messageId } };
+      }
+      if ((m = rest.match(/^drafts\/(\d+)$/)) && method === 'DELETE') {
+        const x = find(b, q.get('folder') ?? 'Drafts', Number(m[1]));
+        b.messages.splice(b.messages.indexOf(x), 1);
+        return { status: 200, json: { ok: true } };
+      }
       if (rest === 'send') {
         const s = body as { to: { name: string; address: string }[]; cc?: []; subject: string; html: string; text?: string; inReplyTo?: string; references?: string[]; attachments?: { filename: string; contentType: string; contentBase64: string; contentId?: string; inline?: boolean }[] };
         const id = `<sent${b.nextUid}@mock.test>`;
@@ -399,6 +422,9 @@ export function createMockApi(empty = false) {
         });
         const original = s.inReplyTo && b.messages.find((x) => x.messageId === s.inReplyTo);
         if (original) original.answered = true;
+        const draft = (body as { replacesDraft?: { folder: string; uid: number } }).replacesDraft;
+        const replaced = draft && b.messages.find((x) => x.folder === draft.folder && x.uid === draft.uid);
+        if (replaced) b.messages.splice(b.messages.indexOf(replaced), 1);
         return { status: 200, json: { ok: true, messageId: id } };
       }
       if ((m = rest.match(/^messages\/(\d+)\/attachments\/(\d+)$/))) {

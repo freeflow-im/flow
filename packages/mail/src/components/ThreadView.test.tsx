@@ -240,20 +240,21 @@ describe('ThreadView', () => {
       await render({ inline });
       await act(() => { handle.current!.compose('reply'); });
       await settle();
-      await act(() => button('Discard draft')!.click());
+      await act(() => button('Delete draft')!.click());
       expect(card()).toBeNull();
       await act(() => { handle.current!.compose('reply'); });
       await settle();
       await act(() => { editorOf().commands.insertContentAt(1, 'Sounds good'); });
       // Escape asks, as the discard button does.
       await act(() => { host.querySelector('.ProseMirror')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
-      expect(document.body.textContent).toContain('Discard this draft?');
-      await act(() => button('Keep writing')!.click());
-      expect(document.body.textContent).not.toContain('Discard this draft?');
-      await act(() => button('Discard draft')!.click());
-      expect(document.body.textContent).toContain('Discard this draft?');
+      expect(document.body.textContent).toContain('Leave this message in Drafts?');
+      // The question's own close button: back to writing.
+      await act(() => [...document.querySelectorAll<HTMLButtonElement>('button[aria-label="Close"]')].at(-1)!.click());
+      expect(document.body.textContent).not.toContain('Leave this message in Drafts?');
+      await act(() => button('Delete draft')!.click());
+      expect(document.body.textContent).toContain('Leave this message in Drafts?');
       expect(card()).not.toBeNull();
-      await act(() => button('Discard')!.click());
+      await act(() => button('Delete message')!.click());
       expect(card()).toBeNull();
       expect(detached).toEqual([]);
     });
