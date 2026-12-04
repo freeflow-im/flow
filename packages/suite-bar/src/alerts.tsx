@@ -4,8 +4,9 @@
 // until it is closed or five minutes have passed since its start, with its Join link. Closing one closes it in every tab.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-/** A link or button on an alert: `primary` is its main one (Join). An address on another site opens in a new tab; an action
- * with `onClick` and no `href` is a button (Copy code). */
+/** A link or button on an alert: `primary` is its main one (Join). The primary link and an address on another site open in
+ * a new tab, so joining a FreeFlow Meet call keeps the page the person is on; an action with `onClick` and no `href` is a
+ * button (Copy code). */
 export interface SuiteAlertAction { label: string; href?: string; onClick?: () => void; primary?: boolean }
 
 export interface SuiteAlert {
@@ -244,7 +245,7 @@ export function SuiteAlerts({ alerts, onClose, onTurnOnDesktop }: { alerts: read
               {a.actions.map((x) => x.href === undefined ? (
                 <button key={x.label} type="button" className={`sb-alert-action${x.primary ? ' primary' : ''}`} onClick={x.onClick}>{x.label}</button>
               ) : (
-                <a key={x.label} className={`sb-alert-action${x.primary ? ' primary' : ''}`} href={x.href} onClick={x.onClick} {...(isElsewhere(x.href) ? { target: '_blank', rel: 'noreferrer' } : {})}>{x.label}</a>
+                <a key={x.label} className={`sb-alert-action${x.primary ? ' primary' : ''}`} href={x.href} onClick={x.onClick} {...(x.primary || isElsewhere(x.href) ? { target: '_blank', rel: 'noreferrer' } : {})}>{x.label}</a>
               ))}
             </div>
           )}
