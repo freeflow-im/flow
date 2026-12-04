@@ -10,6 +10,7 @@ import {
 import type { Events } from './object';
 import type { Org } from '../org/object';
 import { ApiError, badRequest } from '../errors';
+import { speechAs, type SpeakInput, type StartedSpeech } from './speech';
 
 export interface AlertInput {
   title: string;
@@ -31,6 +32,8 @@ export interface AlertOps {
   open(): Promise<AlertDTO[]>;
   /** Closes one of the caller's alerts everywhere. False when it is not one of theirs. */
   close(alertId: string): Promise<boolean>;
+  /** Reads text aloud to the same person an alert would go to (events/speech.ts); returns at once. */
+  speak(input: SpeakInput): Promise<StartedSpeech>;
 }
 
 const MAX_LINES = 4;
@@ -101,6 +104,7 @@ export function alertsAs(
       return { alertId: data.alertId, to: whom, endsAt: data.endsAt };
     },
     open: mine,
+    speak: (input) => speechAs(events, org, opts).speak(input),
     close: async (alertId) => {
       if (!(await mine()).some((a) => a.alertId === alertId)) return false;
       const data: AlertClosedDTO = { alertId };

@@ -4,8 +4,8 @@
 // sets off (`wake` jobs, through the `flow-jobs` Queue, and `post`s), and the alarm that keeps the retention window and
 // fires the schedules.
 import { DurableObject } from 'cloudflare:workers';
-import { ALERT_CLOSED, ALERT_CREATED, type AgentJobDTO, type AlertDTO, type JobState, type PlatformEvent, type SubscriptionAction, type SubscriptionDTO, type HostedRuntimeDTO } from '@flow/shared';
-import { EventsCore, renderTemplate, type CappedWake, type EventStats, type JobCheck, type NewSelfWake, type NewSubscription, type PublishInput, type ReadQuery, type Reader, type SubscriptionRead } from './core';
+import { ALERT_CLOSED, ALERT_CREATED, SPEECH_CREATED, SPEECH_STOPPED, type AgentJobDTO, type AlertDTO, type AlertFrame, type SpeechDTO, type SpeechFrame, type JobState, type PlatformEvent, type SubscriptionAction, type SubscriptionDTO, type HostedRuntimeDTO } from '@flow/shared';
+import { EventsCore, renderTemplate, type CappedWake, type EventStats, type JobCheck, type NewSelfWake, type NewSubscription, type PublishInput, type ReadQuery, type Reader, type StoredSpeech, type SubscriptionRead } from './core';
 import type { Org } from '../org/object';
 
 /** One message on the `flow-jobs` Queue: check this job once its delay is up (index.ts's `queue`). */
@@ -71,6 +71,19 @@ export class Events extends DurableObject<EventsEnv> {
     const run = this.acting.then(() => this.act(organizationId, after, through)).catch((err: Error) => console.error(`[events] actions: ${err.message}`));
     this.acting = run;
     this.ctx.waitUntil?.(run);
+  }
+
+  /** Speeches (docs/specs/speech.md): their text in parts, for the one account that hears each. */
+  saveSpeech(sp: Omit<StoredSpeech, 'stoppedAt'>): void {
+    this.core.saveSpeech(sp);
+  }
+
+  speech(id: string, listener: string): StoredSpeech | null {
+    return this.core.speech(id, listener);
+  }
+
+  stopSpeech(id: string, listener: string): boolean {
+    return this.core.stopSpeech(id, listener, Date.now());
   }
 
   /** Resolves once the actions of every publish so far are done (tests, and the alarm). */
@@ -305,15 +318,20 @@ export class Events extends DurableObject<EventsEnv> {
   }
 
   /**
-   * An alert (shared/alerts.ts) is for one account: as it goes into the log, the Org object that holds that person's
+   * An alert (shared/alerts.ts) or a speech (shared/speech.ts) is for one account: as it goes into the log, the Org object that holds that person's
    * suite-bar sockets sends it on. Not awaited; a page that misses it reads its open alerts when it loads.
    */
   private pushAlerts(inputs: PublishInput[], out: { seq: number }[]): void {
     if (!this.env.ORG) return;
     inputs.forEach((e, i) => {
-      if ((e.type !== ALERT_CREATED && e.type !== ALERT_CLOSED) || !e.audience.startsWith('account:')) return;
+      if (!e.audience.startsWith('account:')) return;
+      const frame: AlertFrame | SpeechFrame | null =
+        e.type === ALERT_CREATED || e.type === ALERT_CLOSED ? { op: 'alert', type: e.type, seq: out[i]!.seq, data: e.data as AlertDTO }
+        : e.type === SPEECH_CREATED || e.type === SPEECH_STOPPED ? { op: 'speech', type: e.type, seq: out[i]!.seq, data: e.data as SpeechDTO }
+        : null;
+      if (!frame) return;
       const org = this.env.ORG!.get(this.env.ORG!.idFromName(e.organizationId));
-      const send = org.pushAlert(e.audience.slice('account:'.length), { op: 'alert', type: e.type, seq: out[i]!.seq, data: e.data as AlertDTO })
+      const send = org.pushAlert(e.audience.slice('account:'.length), frame)
         .catch((err: Error) => console.error(`[events] alert push: ${err.message}`));
       this.ctx.waitUntil?.(send);
     });

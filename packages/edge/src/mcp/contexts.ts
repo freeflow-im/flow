@@ -121,7 +121,7 @@ export async function mcpContexts(env: McpContextEnv, caller: McpRequestCaller, 
       if (!w?.account) throw Object.assign(new Error('no account in this organization'), { status: 403 });
       return alertsAs(EVENTS.get(EVENTS.idFromName(caller.orgId)), ORG.get(ORG.idFromName(caller.orgId)), { accountId: w.account.id, organizationId: caller.orgId, invokedBy: agent.invokedBy ?? null, via: agent.via ?? null });
     })());
-    alerts = { show: async (x) => (await alertsGet()).show(x), open: async () => (await alertsGet()).open(), close: async (id) => (await alertsGet()).close(id) };
+    alerts = { show: async (x) => (await alertsGet()).show(x), open: async () => (await alertsGet()).open(), close: async (id) => (await alertsGet()).close(id), speak: async (x) => (await alertsGet()).speak(x) };
     events = lazySubscriptions(async () => {
       const w = await plain();
       if (!w?.account) throw Object.assign(new Error('no account in this organization'), { status: 403 });

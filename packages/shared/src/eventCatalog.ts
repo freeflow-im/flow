@@ -57,6 +57,8 @@ export const EVENT_LABELS: Record<string, string> = {
   'agent.job.finished': 'Agent job finished',
   'alert.created': 'Alert shown',
   'alert.closed': 'Alert closed',
+  'speech.created': 'Agent spoke',
+  'speech.stopped': 'Speech stopped',
   'sharing.granted': 'Something shared',
   'sharing.revoked': 'Sharing removed',
 };
@@ -66,6 +68,7 @@ const SUITE_GROUPS: EventGroup[] = [
   { app: 'sharing', label: 'Sharing', types: ['sharing.granted', 'sharing.revoked'] },
   { app: 'agents', label: 'Agents', types: ['agent.job.finished'] },
   { app: 'alerts', label: 'Alerts', types: ['alert.created', 'alert.closed'] },
+  { app: 'speech', label: 'Speech', types: ['speech.created', 'speech.stopped'] },
 ].map(({ types, ...g }) => ({ ...g, installed: false, events: types.map((type) => ({ type, label: EVENT_LABELS[type]! })) }));
 
 /** A name for an event no table names: its short name as words ("task.created" → "Task created"). */

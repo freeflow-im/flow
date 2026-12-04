@@ -149,7 +149,17 @@ export const EVENTS_MIGRATIONS: string[] = [
   // schedule's subscription fired (it is swept SELF_WAKE_KEEP_MS later).
   `ALTER TABLE agent_jobs ADD COLUMN thread_root_id TEXT;
   ALTER TABLE subscriptions ADD COLUMN spent_at INTEGER;`,
+  // Agents speak aloud (docs/specs/speech.md): a speech's text in parts, for the one account that hears it; kept SPEECH_KEEP_MS.
+  `CREATE TABLE speeches (id TEXT PRIMARY KEY, listener TEXT NOT NULL, voice TEXT NOT NULL, style TEXT, parts TEXT NOT NULL,
+    created_at INTEGER NOT NULL, stopped_at INTEGER);
+  CREATE INDEX speeches_created ON speeches (created_at);`,
 ];
+
+/** How long a speech's text is kept: its parts can be played (or played again) for this long. */
+export const SPEECH_KEEP_MS = 7 * 86_400_000;
+
+/** One speech as the Events object keeps it (docs/specs/speech.md). */
+export interface StoredSpeech { id: string; listener: string; voice: string; style: string | null; parts: string[]; createdAt: number; stoppedAt: number | null }
 
 const AUDIENCE = /^(org|channel:.+|account:.+|ref:.+)$/;
 
@@ -676,11 +686,30 @@ export class EventsCore {
     const spent = this.sql.exec('SELECT id FROM subscriptions WHERE spent_at IS NOT NULL AND spent_at < ?', now - SELF_WAKE_KEEP_MS).toArray();
     for (const r of spent) this.deleteSubscription(r.id as string);
     this.sql.exec("DELETE FROM events_meta WHERE key LIKE 'self_wake:%' AND key < ?", `self_wake:${new Date(now - 86_400_000).toISOString().slice(0, 10)}`);
+    this.sql.exec('DELETE FROM speeches WHERE created_at < ?', now - SPEECH_KEEP_MS);
     return { aged, capped };
   }
 
   organizationId(): string | null {
     return this.meta('organization_id');
+  }
+
+  /** Keeps a speech's text for its listener (docs/specs/speech.md). */
+  saveSpeech(sp: Omit<StoredSpeech, 'stoppedAt'>): void {
+    this.sql.exec('INSERT INTO speeches (id, listener, voice, style, parts, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      sp.id, sp.listener, sp.voice, sp.style, JSON.stringify(sp.parts), sp.createdAt);
+  }
+
+  /** A speech, when `listener` is the one who hears it. */
+  speech(id: string, listener: string): StoredSpeech | null {
+    const r = this.sql.exec('SELECT * FROM speeches WHERE id = ? AND listener = ?', id, listener).toArray()[0];
+    if (!r) return null;
+    return { id: r.id as string, listener: r.listener as string, voice: r.voice as string, style: (r.style as string | null) ?? null, parts: JSON.parse(r.parts as string) as string[], createdAt: r.created_at as number, stoppedAt: (r.stopped_at as number | null) ?? null };
+  }
+
+  /** Marks a speech stopped; false when it is not this listener's or was stopped already. */
+  stopSpeech(id: string, listener: string, now: number): boolean {
+    return this.sql.exec('UPDATE speeches SET stopped_at = ? WHERE id = ? AND listener = ? AND stopped_at IS NULL RETURNING id', now, id, listener).toArray().length > 0;
   }
 
   meta(key: string): string | null {
