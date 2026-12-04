@@ -35,7 +35,7 @@ import { CELL_IMAGE_TYPES, EDITABLE_IMAGE_TYPES, isTextFileType, MAX_CELL_IMAGE_
 import { FileStore, isImageOfType } from '../../server/files.ts';
 import { imageSize } from '../../server/imageSize.ts';
 import { open } from '#runtime/fsp';
-import { importBytes, ImportFileError } from '../../server/importFile.ts';
+import { importBytes, ImportFileError, sniffImageType } from '../../server/importFile.ts';
 import { NoTextError, storedFileText, textOutline } from '../../server/storedText.ts';
 import { PdfError, pdfToMarkdownFile } from '../../server/pdfMarkdown.ts';
 import { PrintError, type Paper, type PdfMaker } from '../../server/pdf.ts';
@@ -1106,6 +1106,18 @@ export class FileService {
     if (!CELL_IMAGE_TYPES.includes(type)) throw new ToolError('Please choose a PNG, JPEG, GIF or WebP image.');
     if (data.length > MAX_CELL_IMAGE_BYTES) throw new ToolError(`Images must be under ${Math.round(MAX_CELL_IMAGE_BYTES / 1e6)} MB.`);
     return this.publicSrc(await this.images.create(this.home, type, data));
+  }
+
+  /**
+   * A picture an agent sent from its own computer to upload_local_image's address: stored as a picture (not a file in the
+   * library) and answered with its /api/images/<id> address, which slides, documents, cells and whiteboards take. The
+   * type comes from the bytes: curl sends no useful content type.
+   */
+  async storeUploadedImage(bytes: Buffer): Promise<{ src: string; type: string; size: number; width?: number; height?: number }> {
+    const type = sniffImageType(bytes);
+    if (!type) throw new ToolError('This is not a PNG, JPEG, GIF or WebP picture. Send the picture file’s bytes as they are.');
+    const src = this.storedSrc(await this.storeImage(type, bytes));
+    return { src, type, size: bytes.length, ...(imageSize(bytes) ?? {}) };
   }
 
   /** True for an image address this server stores (either form). */

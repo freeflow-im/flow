@@ -79,10 +79,11 @@ describe('MCP server', () => {
     const newer = (await v2.listTools()).tools;
     expect(v2.getServerVersion()?.version).toBe('0.3.0');
     expect(v2.getInstructions()).toContain('read_file');
-    const added = ['search_content', 'search_files', 'list_whiteboards', 'create_whiteboard', 'read_whiteboard', 'edit_whiteboard', 'create_folder', 'move_file', 'upload_file', 'read_file', 'edit_file', 'convert_pdf_to_markdown', 'add_chart', 'edit_chart', 'delete_chart'];
+    const added = ['search_content', 'search_files', 'list_whiteboards', 'create_whiteboard', 'read_whiteboard', 'edit_whiteboard', 'create_folder', 'move_file', 'upload_file', 'upload_local_image', 'read_file', 'edit_file', 'convert_pdf_to_markdown', 'add_chart', 'edit_chart', 'delete_chart'];
     expect(newer.map((t) => t.name).filter((n) => !tools.some((t) => t.name === n))).toEqual(added);
-    // Besides those, three tools differ: list_files knows about folders, transform_image puts pictures on top, and edit_elements places an arc by its own box or its center and radius.
-    expect(newer.filter((t) => !added.includes(t.name) && JSON.stringify(t) !== JSON.stringify(tools.find((o) => o.name === t.name))).map((t) => t.name)).toEqual(['list_files', 'import_file', 'transform_image', 'edit_elements']);
+    // Besides those, some tools differ: list_files knows about folders, transform_image puts pictures on top, edit_elements places an arc by its own box or its center and radius, and the tools that place a picture point to upload_local_image.
+    expect(newer.filter((t) => !added.includes(t.name) && JSON.stringify(t) !== JSON.stringify(tools.find((o) => o.name === t.name))).map((t) => t.name)).toEqual(['list_files', 'import_file', 'transform_image', 'insert_image', 'add_slides', 'update_slide', 'edit_elements', 'set_cell_image']);
+    expect(newer.find((t) => t.name === 'insert_image')?.description).toContain('upload_local_image');
     expect(newer.find((t) => t.name === 'transform_image')?.inputSchema.properties).toHaveProperty('overlays');
     expect(tools.find((t) => t.name === 'transform_image')?.inputSchema.properties).not.toHaveProperty('overlays');
     await v2.close();

@@ -101,7 +101,7 @@ export const INSTRUCTIONS = `Universal Docs: the user's text documents, slide pr
 Document tools (read_doc, insert_content, replace_blocks, ...) act on the open document, presentation tools (read_deck, add_slides, update_slide, ...) on the open presentation and spreadsheet tools (get_sheet_overview, read_range, write_range, ...) on the open spreadsheet unless an id is given. Read first (read_doc, read_deck or get_sheet_overview) to learn block or slide numbers, element ids or the data layout; they change after inserts and deletes. Spreadsheet tools act on the tab the user is looking at unless a tab is given; write formulas (starting with =) rather than computed numbers. Write document content as Markdown. Keep edits targeted: change the blocks, slides, elements or cells that need changing rather than rewriting everything. A Markdown document (kind markdown) is a plain Markdown file, kept exactly as written: read_doc, insert_content, replace_blocks, delete_blocks and replace_text work on it, and its formatting is its text. After editing, the open file updates in the app by itself; do not call open_file again.`;
 
 const V2_INSTRUCTIONS =
-  'A file on your own computer (one you can read from disk, not an attachment or a web address) is uploaded with upload_file: it returns an address, and you send the file\'s bytes there yourself, with curl for example. Files can be kept in folders, named by their path ("Reports/2026"): list_files lists one folder (its files and the folders in it; the top when none is given), search_files finds files and folders by name in any folder, create_folder makes one, move_file puts a file in one, and upload_file can upload straight into one.';
+  'A file on your own computer (one you can read from disk, not an attachment or a web address) is uploaded with upload_file: it returns an address, and you send the file\'s bytes there yourself, with curl for example. Files can be kept in folders, named by their path ("Reports/2026"): list_files lists one folder (its files and the folders in it; the top when none is given), search_files finds files and folders by name in any folder, create_folder makes one, move_file puts a file in one, and upload_file can upload straight into one. A picture on your own computer for a slide, document, spreadsheet cell or whiteboard is uploaded with upload_local_image instead: it answers with the picture\'s /api/images/... address, to use as its src, and adds no file to the library.';
 
 /** The instructions a version of the server gives; version 2 adds how to read stored files, upload local ones and use folders. */
 export const instructionsFor = (version: McpVersion = 1, local = false): string => {
@@ -192,6 +192,9 @@ const DESCRIPTIONS: Partial<Record<EditTool, string>> = {
 
 /** Tools that take an image, and the field it goes in: the user's attachment can stand in for the address. */
 const IMAGE_TOOLS: Partial<Record<EditTool, string>> = { set_cell_image: 'url', insert_image: 'src' };
+/** The edit tools that put a picture somewhere (and edit_whiteboard): version 2 tells them about upload_local_image. */
+const TAKES_PICTURES = new Set<string>(['insert_image', 'set_cell_image', 'add_slides', 'update_slide', 'edit_elements']);
+const LOCAL_PICTURE = ' For a picture on your own computer, call upload_local_image, send the bytes to the address it gives, and use the /api/images/... address the upload answers with.';
 
 // The shape ChatGPT documents for a file parameter: download_url and file_id are required.
 const attachedFile = z.object({
@@ -680,7 +683,7 @@ export function createMcpServer(service: FileService, opts: McpOptions): McpServ
       'edit_whiteboard',
       {
         title: 'Edit whiteboard',
-        description: `${schemas.edit_whiteboard.description ?? ''} Items without x and y go below what is on the board. The whiteboard updates in the app by itself.`,
+        description: `${schemas.edit_whiteboard.description ?? ''} Items without x and y go below what is on the board. The whiteboard updates in the app by itself.${LOCAL_PICTURE}`,
         inputSchema: { board_id: boardId, ...schemas.edit_whiteboard.shape },
         annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       },
@@ -738,6 +741,35 @@ export function createMcpServer(service: FileService, opts: McpOptions): McpServ
             expires_in_seconds: UPLOAD_TICKET_MS / 1000,
             limits: `Videos up to ${MAX_VIDEO_BYTES / 1024 / 1024} MB, PDFs up to ${MAX_PDF_BYTES / 1024 / 1024} MB, other files up to ${MAX_IMPORT_BYTES / 1024 / 1024} MB.`,
             note: 'The response is JSON with the new file (its kind and id) or an error. The address works once.',
+          });
+        }),
+    );
+
+    server.registerTool(
+      'upload_local_image',
+      {
+        title: 'Upload a local picture',
+        description:
+          "Get a one-time address for uploading a picture (PNG, JPEG, GIF or WebP) from your own computer to put in a presentation, document, spreadsheet or whiteboard. Send the picture's bytes to the address with an HTTP POST, as the result shows; the answer is JSON with src, the picture's /api/images/... address, and its width and height in pixels. Use src as an image element's src (add_slides, update_slide, edit_elements), with insert_image in a document, with set_cell_image in a spreadsheet or as an image item's src in edit_whiteboard. The picture is not added to the user's files (upload_file does that). The address works once, for five minutes. Call this once for each picture.",
+        inputSchema: {
+          file_name: z.string().min(1).max(200).optional().describe('The picture\'s file name, such as "photo.jpg", for the example command. The type is read from the bytes.'),
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      },
+      async ({ file_name }) =>
+        guard(() => {
+          const uploadTo = opts.uploadUrl ?? (opts.publicUrl ? `${opts.publicUrl}/plugin/import` : null);
+          if (!uploadTo) return fail('This server has no public address to upload to.');
+          const q = new URLSearchParams({ ticket: service.hub.issueTicket(service.userId, '', service.orgId), as: 'image' });
+          const url = `${uploadTo}?${q}`;
+          return ok({
+            upload_url: url,
+            method: 'POST',
+            body: "The picture's bytes, as they are (not a form).",
+            example: `curl -sS -X POST --data-binary @"/path/to/${file_name ?? 'picture.jpg'}" "${url}"`,
+            expires_in_seconds: UPLOAD_TICKET_MS / 1000,
+            limits: `A PNG, JPEG, GIF or WebP picture up to ${MAX_IMPORT_BYTES / 1024 / 1024} MB.`,
+            note: 'The response is JSON: src (the /api/images/... address to use), type, size, width and height; or an error. The address works once.',
           });
         }),
     );
@@ -1055,7 +1087,10 @@ export function createMcpServer(service: FileService, opts: McpOptions): McpServ
       }),
   );
 
-  const describe = (name: EditTool) => (DESCRIPTIONS[name] ?? schemas[name].description ?? '').replace(/the open (document|presentation|spreadsheet)/g, 'the $1');
+  // Version 2's agents may have pictures on their own computer: the tools that take one say how to get it there.
+  const takesLocalPicture = (name: EditTool) => version >= 2 && TAKES_PICTURES.has(name);
+  const describe = (name: EditTool) =>
+    (DESCRIPTIONS[name] ?? schemas[name].description ?? '').replace(/the open (document|presentation|spreadsheet)/g, 'the $1') + (takesLocalPicture(name) ? LOCAL_PICTURE : '');
 
   // Image tools also take the image the user attached in the chat (openai/fileParams): the host turns `file`
   // into a download URL, the bytes are stored like an upload, and the address goes where a URL would.

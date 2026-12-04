@@ -324,6 +324,8 @@ function agentToolLabel(name: string, i: Input): string | null {
       return 'Deleted a file';
     case 'upload_file':
       return `Uploaded ${short(i.file_name)}`;
+    case 'upload_local_image':
+      return i.file_name ? `Uploaded the picture ${short(i.file_name)}` : 'Uploaded a picture';
     case 'convert_pdf_to_markdown':
       return 'Made a Markdown copy of a PDF';
     case 'get_profile':
