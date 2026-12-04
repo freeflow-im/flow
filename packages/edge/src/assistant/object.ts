@@ -548,7 +548,7 @@ export class Assistant extends DurableObject<AssistantEnv> {
     const c = who.caller;
     const org = c.account?.organizationId || c.organizationId;
     if (!EVENTS || !ORG || !org || !c.account) return undefined;
-    return { alerts: alertsAs(EVENTS.get(EVENTS.idFromName(org)), ORG.get(ORG.idFromName(org)) as never, { accountId: c.account.id, organizationId: org, invokedBy: c.invokedBy ?? null, via: c.via ?? null, speaker: this.definition().name }) };
+    return { alerts: alertsAs(EVENTS.get(EVENTS.idFromName(org)), ORG.get(ORG.idFromName(org)) as never, { accountId: c.account.id, organizationId: org, invokedBy: c.invokedBy ?? null, via: c.via ?? null, speaker: this.definition().name, canSpeak: !!this.env.OPENAI_API_KEY }) };
   }
 
   /** search_events' context (events/search.ts): the event log as the turn's account, with the person who asked a shared agent. */

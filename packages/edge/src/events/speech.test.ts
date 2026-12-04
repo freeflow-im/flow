@@ -112,6 +112,13 @@ describe('a speech', () => {
     expect(await h.speech(CAL).part(b.speechId, 0)).toBeNull();
   });
 
+  it('says at once when the server has no key to make the voice', async () => {
+    const h = harness();
+    const off = speechAs(h.events as never, { alertRecipientOf: async (id: string) => ({ accountId: id }) } as never, { accountId: CAL, organizationId: ORG, canSpeak: false });
+    await expect(off.speak({ text: 'Hello.' })).rejects.toMatchObject({ statusCode: 503, code: 'speech_unavailable' });
+    expect(await h.speech(CAL).open()).toEqual([]);
+  });
+
   it('refuses no text, too much text, an unknown voice, and an agent with no one to speak to', async () => {
     const h = harness();
     await expect(h.speech(BOT).speak({ text: '   ' })).rejects.toMatchObject({ code: 'bad_speech' });

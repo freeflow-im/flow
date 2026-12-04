@@ -80,7 +80,7 @@ export function speechData(input: SpeakInput, now: number, from?: string): { dat
  */
 export function speechAs(
   events: DurableObjectStub<Events>, org: DurableObjectStub<Org>,
-  opts: { accountId: string; organizationId: string; invokedBy?: string | null; via?: string | null; now?: () => number; speaker?: string },
+  opts: { accountId: string; organizationId: string; invokedBy?: string | null; via?: string | null; now?: () => number; speaker?: string; canSpeak?: boolean },
 ): SpeechOps {
   const now = opts.now ?? Date.now;
   const mine = async () => {
@@ -89,6 +89,8 @@ export function speechAs(
   };
   return {
     speak: async (input) => {
+      // No key on the server: said at once, so the agent can tell the person, rather than a chip that cannot play.
+      if (opts.canSpeak === false) throw new ApiError(503, 'speech_unavailable', 'Speaking aloud is not set up on this server yet. Reply in text instead.');
       const to = (await org.alertRecipientOf(opts.accountId, opts.invokedBy ?? null)) as { accountId: string; agentName?: string } | null;
       if (!to) throw new ApiError(403, 'no_recipient', 'There is no one to speak to: an agent with no owner cannot speak. Post in a channel instead.');
       // The chip names who speaks: the agent, else the assistant the turn runs as (a person's own assistant runs as them).

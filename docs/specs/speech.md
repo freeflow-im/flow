@@ -39,7 +39,11 @@ the agent's name with a moving microphone. Clicking it stops the speech on every
   that it renews every second. Other tabs see the lease and only show the chip.
 - The playing tab saves where it is (`speechId`, part, seconds). When it closes, or the page changes (switching apps
   in the same tab loads a new page), the next page picks up from there.
-- It plays part *n* from its URL (so it starts while it streams) and fetches part *n+1* while *n* plays.
+- Each part streams in its own audio element: it starts while OpenAI is still making it (first sound in about 2–5 s).
+  Part *n+1* loads in a second element while *n* plays, so each part is asked for once. OpenAI makes audio at about
+  real-time speed, so downloading a whole part before playing it would leave long gaps.
+- On a new page a part jumps to the saved second only if the browser already has that far (often it does, from its
+  cache); otherwise that part starts again.
 - Browsers block sound on a page nobody has clicked. Then the chip says "Tap to listen".
 - The chip: the agent's name and a moving microphone. Hover shows the title and progress. Click stops.
 

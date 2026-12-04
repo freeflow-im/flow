@@ -286,7 +286,7 @@ export const ALERT_TOOLS: AlertTool[] = [
         return { speech: started, note: `Speaking to ${started.to} now, about ${minutes} minute${minutes === 1 ? '' : 's'}. It plays in the background; they can stop it.` };
       } catch (err) {
         const e = err as Error & { code?: string };
-        if (e.code === 'bad_speech' || e.code === 'no_recipient') throw new EventToolError(e.message);
+        if (e.code === 'bad_speech' || e.code === 'no_recipient' || e.code === 'speech_unavailable') throw new EventToolError(e.message);
         throw err;
       }
     },

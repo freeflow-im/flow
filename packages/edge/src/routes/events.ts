@@ -102,7 +102,7 @@ async function speechOpsOf(c: Context<{ Bindings: EventRouteEnv }>) {
   const org = who.account.organizationId;
   c.header('Cache-Control', 'no-store');
   return speechAs(c.env.EVENTS.get(c.env.EVENTS.idFromName(org)), c.env.ORG.get(c.env.ORG.idFromName(org)), {
-    accountId: who.account.id, organizationId: org, invokedBy: who.invokedBy ?? null, via: who.via ?? null,
+    accountId: who.account.id, organizationId: org, invokedBy: who.invokedBy ?? null, via: who.via ?? null, canSpeak: !!c.env.OPENAI_API_KEY,
   });
 }
 
