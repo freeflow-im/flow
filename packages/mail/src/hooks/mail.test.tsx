@@ -267,6 +267,28 @@ describe('thread pages and the open thread ask again while the server is not don
     expect(vi.mocked(mailApi.threads).mock.calls.every((c) => c[1].before === undefined)).toBe(true);
   });
 
+  it('a cached thread whose list row shows a newer reply is read again when opened; one that is current is not', async () => {
+    let open: ReturnType<typeof useThread> | undefined;
+    function Both() {
+      useThreads('acc', 'INBOX');
+      open = useThread('acc', 't:a', 'INBOX');
+      return null;
+    }
+    // The open thread was read before the reply (uid 31) came in; t:b's cached copy is current.
+    qc.setQueryData(keys.thread('acc', 't:b'), { threadId: 't:b', messages: [detail(7, true)] } as ThreadDetail);
+    const now: ThreadPage = { threads: [thread('t:a', [31, 30, 20, 13], summary(31, false), { count: 4 }), thread('t:b', [7], summary(7, true))], next: null };
+    const fresh: ThreadDetail = { threadId: 't:a', messages: [detail(13, true), detail(20, false), detail(30, false), detail(31, false)] };
+    vi.mocked(mailApi.threads).mockResolvedValue(now);
+    vi.mocked(mailApi.thread).mockResolvedValue(fresh);
+    mount(createElement(Both));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(open!.data?.messages.map((m) => m.uid)).toEqual([13, 20, 30, 31]);
+    expect(vi.mocked(mailApi.thread)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(mailApi.thread)).toHaveBeenCalledWith('acc', 't:a', 'INBOX');
+    expect(qc.getQueryState(keys.thread('acc', 't:b'))?.isInvalidated).toBe(false);
+  });
+
   it('a thread with a body still to come is asked for again, a few times, then left', async () => {
     let open: ReturnType<typeof useThread> | undefined;
     function Pane() {
