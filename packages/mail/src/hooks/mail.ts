@@ -193,7 +193,32 @@ export function useThreads(accountId: string | null, folder: string | null, cate
   });
   useSortingRetry(queryKey, query.data as InfiniteData<ThreadPage, number> | undefined, on, fetchPage);
   useRefreshingRetry(queryKey, query.data as InfiniteData<ThreadPage, number> | undefined, on, fetchPage);
+  useStaleThreads(accountId, query.data as InfiniteData<ThreadPage, number> | undefined);
   return query;
+}
+
+/** Whether a cached conversation holds this message (by Message-ID, else by folder and UID). */
+const holds = (t: ThreadDetail, m: MessageSummary) =>
+  t.messages.some((x) => (m.messageId && x.messageId === m.messageId) || (x.folder === m.folder && x.uid === m.uid));
+
+/**
+ * A cached conversation whose list row shows a newer message (a reply that came in after it was read) is marked stale,
+ * so it is read again: at once if it is open, else when it is next opened. Without this it would show the old messages
+ * until MESSAGE_STALE_MS passed.
+ */
+export function staleThreads(qc: QueryClient, accountId: string, rows: readonly ThreadSummary[]) {
+  for (const row of rows) {
+    const key = keys.thread(accountId, row.threadId);
+    const cached = qc.getQueryData<ThreadDetail>(key);
+    if (cached && !holds(cached, row.latest) && !qc.getQueryState(key)?.isInvalidated) void qc.invalidateQueries({ queryKey: key, exact: true });
+  }
+}
+
+function useStaleThreads(accountId: string | null, data: InfiniteData<ThreadPage, number> | undefined) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (accountId && data) staleThreads(qc, accountId, data.pages.flatMap((p) => p.threads));
+  }, [qc, accountId, data]);
 }
 
 /** A conversation, as the server tells it; a thread id of `soloThreadId` is that one message of `folder`, read as a thread of one. */
