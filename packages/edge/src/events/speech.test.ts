@@ -88,6 +88,13 @@ describe('a speech', () => {
     expect(await h.speech(CAL).part(started.speechId, started.parts)).toBeNull();
   });
 
+  it("names the assistant the turn runs as when the speaker is the person's own assistant", async () => {
+    const h = harness();
+    const own = speechAs(h.events as never, { alertRecipientOf: async (id: string) => ({ accountId: id }) } as never, { accountId: CAL, organizationId: ORG, speaker: 'Cal’s assistant' });
+    await own.speak({ text: 'Hello.' });
+    expect((await h.speech(CAL).open())[0]!.from).toBe('Cal’s assistant');
+  });
+
   it('plays until it is stopped, and stopping is pushed and happens once', async () => {
     const h = harness();
     const a = await h.speech(BOT, CAL).speak({ text: 'One.' });

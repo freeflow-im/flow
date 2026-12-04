@@ -5,7 +5,7 @@
 // One tab plays. A tab holds a lease in localStorage that it renews every second; the others see it and only show the
 // chip. The playing tab saves where it is, so when it closes, or its page changes (switching apps in the same tab loads
 // a new page), the next page plays on from there. Each part's audio is made by the server when asked: the player plays
-// part n from its URL (it starts while it streams) and fetches part n + 1 while n plays.
+// part n from its URL (it starts while it streams) and loads part n + 1 in a second element while n plays.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SPEECH_CHARS_PER_SECOND, SPEECH_CREATED, SPEECH_STOPPED, type SpeechDTO, type SpeechFrame, type SpeechStopReason } from '@flow/shared';
 
@@ -92,17 +92,148 @@ export interface SpeechView {
 }
 
 /** The person's speeches in the organization the bar shows, played in this tab when it holds the lease. */
+/** What the player tells the hook: its state, where it is, and that a speech came to its end. */
+interface PlayerHooks {
+  url(sp: SpeechDTO, n: number): string;
+  state(s: SpeechState): void;
+  position(p: SpeechPosition): void;
+  finished(sp: SpeechDTO): void;
+}
+
+/**
+ * Plays a speech's parts, one audio element each. Every part streams from the server as it is made (about as fast as
+ * it is read), so while part n plays, part n + 1 is loading in its own element and starts at once when n ends: each
+ * part is asked for once.
+ */
+export class SpeechPlayer {
+  private cur: { sp: SpeechDTO; n: number; el: HTMLAudioElement } | null = null;
+  private nxt: { key: string; el: HTMLAudioElement } | null = null;
+  private failures = 0;
+
+  private readonly hooks: PlayerHooks;
+
+  constructor(hooks: PlayerHooks) { this.hooks = hooks; }
+
+  /** The speech and part playing, or null. */
+  get playing(): { speechId: string; part: number } | null {
+    return this.cur ? { speechId: this.cur.sp.speechId, part: this.cur.n } : null;
+  }
+
+  /**
+   * Plays part `n` from `t` seconds. A part still streaming cannot jump ahead (the server makes it as it sends it), so
+   * it jumps only when the browser has that far already (it often does: the last page loaded it); else from its start.
+   */
+  play(sp: SpeechDTO, n: number, t = 0): void {
+    const key = `${sp.speechId}:${n}`;
+    this.release(this.cur?.el);
+    let el: HTMLAudioElement;
+    if (this.nxt?.key === key) {
+      el = this.nxt.el;
+      this.nxt = null;
+    } else {
+      this.release(this.nxt?.el);
+      this.nxt = null;
+      el = this.element(sp, n);
+    }
+    this.cur = { sp, n, el };
+    this.bind(el, sp, n);
+    if (t > 0) {
+      const seek = () => {
+        const s = el.seekable;
+        if (s && s.length && s.end(s.length - 1) >= t) el.currentTime = t;
+      };
+      if (el.readyState >= 1) seek(); else el.addEventListener('loadedmetadata', seek, { once: true });
+    }
+    el.play().then(() => {
+      if (this.cur?.el !== el) return;
+      this.failures = 0;
+      this.hooks.state('playing');
+    }).catch((err: Error) => {
+      if (this.cur?.el !== el) return;
+      if (err.name === 'NotAllowedError') this.hooks.state('blocked');
+      else if (err.name !== 'AbortError') this.hooks.state('failed');
+    });
+    if (n + 1 < sp.parts) this.nxt = { key: `${sp.speechId}:${n + 1}`, el: this.element(sp, n + 1) };
+  }
+
+  /** Starts the sound where the browser blocked it; call it from a click. */
+  resume(): void {
+    const el = this.cur?.el;
+    el?.play().then(() => this.hooks.state('playing')).catch(() => this.hooks.state('blocked'));
+  }
+
+  stop(): void {
+    this.release(this.cur?.el);
+    this.release(this.nxt?.el);
+    this.cur = null;
+    this.nxt = null;
+  }
+
+  private element(sp: SpeechDTO, n: number): HTMLAudioElement {
+    const el = new Audio();
+    el.preload = 'auto';
+    el.src = this.hooks.url(sp, n);
+    return el;
+  }
+
+  private bind(el: HTMLAudioElement, sp: SpeechDTO, n: number): void {
+    el.ontimeupdate = () => this.hooks.position({ speechId: sp.speechId, part: n, t: Math.floor(el.currentTime) });
+    el.onended = () => {
+      if (n + 1 < sp.parts) {
+        this.hooks.position({ speechId: sp.speechId, part: n + 1, t: 0 });
+        this.play(sp, n + 1);
+      } else {
+        this.stop();
+        this.hooks.finished(sp);
+      }
+    };
+    // Once more (a fresh request), then the chip says it failed.
+    el.onerror = () => {
+      if (++this.failures <= 1) { this.release(this.nxt?.el); this.nxt = null; this.play(sp, n, Math.floor(el.currentTime)); } else this.hooks.state('failed');
+    };
+  }
+
+  /** Stops an element and lets go of its stream; its handlers go first, so emptying it is not taken for a failure. */
+  private release(el: HTMLAudioElement | undefined): void {
+    if (!el) return;
+    el.ontimeupdate = null;
+    el.onended = null;
+    el.onerror = null;
+    el.pause();
+    el.removeAttribute('src');
+    el.load();
+  }
+}
+
+/** The person's speeches in the organization the bar shows, played in this tab when it holds the lease. */
 export function useSpeech(organizationId: string | null): SpeechView {
   const [open, setOpen] = useState<SpeechDTO[]>([]);
   const [state, setState] = useState<SpeechState>('waiting');
   const [pos, setPos] = useState<SpeechPosition | null>(() => posStore.get());
   const tab = useMemo(tabId, []);
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const playing = useRef<{ speechId: string; part: number } | null>(null);
-  const next = useRef<{ key: string; url: string } | null>(null);
-  const failures = useRef(0);
   const current = open[0] ?? null;
   const q = organizationId ? `workspace=${encodeURIComponent(organizationId)}` : '';
+  const qRef = useRef(q);
+  qRef.current = q;
+
+  const tell = useCallback((speechId: string, reason: SpeechStopReason) => {
+    if (!qRef.current) return;
+    void fetch(`/v1/speech/${encodeURIComponent(speechId)}/stop?${qRef.current}`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason }),
+    }).catch(() => undefined);
+  }, []);
+
+  const player = useRef<SpeechPlayer | null>(null);
+  player.current ??= new SpeechPlayer({
+    url: (sp, n) => `/v1/speech/${encodeURIComponent(sp.speechId)}/parts/${n}?${qRef.current}`,
+    state: setState,
+    position: (p) => { posStore.set(p); setPos(p); },
+    finished: (sp) => {
+      posStore.set(null);
+      setOpen((cur) => cur.filter((s) => s.speechId !== sp.speechId));
+      tell(sp.speechId, 'finished');
+    },
+  });
 
   // The open speeches: read when the page loads and after a reconnect; pushed frames as they come.
   useEffect(() => {
@@ -136,59 +267,12 @@ export function useSpeech(organizationId: string | null): SpeechView {
     };
   }, [organizationId, q]);
 
-  const partUrl = useCallback((sp: SpeechDTO, n: number) => `/v1/speech/${encodeURIComponent(sp.speechId)}/parts/${n}?${q}`, [q]);
-
-  const halt = useCallback(() => {
-    const a = audio.current;
-    if (a) { a.pause(); a.removeAttribute('src'); a.load(); }
-    playing.current = null;
-    if (next.current) { URL.revokeObjectURL(next.current.url); next.current = null; }
-  }, []);
-
-  const tell = useCallback((speechId: string, reason: SpeechStopReason) => {
-    if (!organizationId) return;
-    void fetch(`/v1/speech/${encodeURIComponent(speechId)}/stop?${q}`, {
-      method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason }),
-    }).catch(() => undefined);
-  }, [organizationId, q]);
-
-  /** Plays part `n` of `sp` from `t` seconds: the fetched copy when there is one, else its URL (streamed). */
-  const playPart = useCallback((sp: SpeechDTO, n: number, t = 0) => {
-    const a = (audio.current ??= new Audio());
-    a.preload = 'auto';
-    const key = `${sp.speechId}:${n}`;
-    const ready = next.current?.key === key ? next.current : null;
-    if (next.current && !ready) URL.revokeObjectURL(next.current.url);
-    next.current = null;
-    a.src = ready ? ready.url : partUrl(sp, n);
-    playing.current = { speechId: sp.speechId, part: n };
-    if (t > 0) {
-      const seek = () => { try { a.currentTime = t; } catch { /* not seekable yet: from the part's start */ } };
-      a.addEventListener('loadedmetadata', seek, { once: true });
-    }
-    a.play().then(() => { failures.current = 0; setState('playing'); }).catch((err: Error) => {
-      if (err.name === 'NotAllowedError') setState('blocked');
-      else if (err.name !== 'AbortError') setState('failed');
-    });
-    // The next part is made while this one plays, so there is no gap between them.
-    if (n + 1 < sp.parts) {
-      const nextKey = `${sp.speechId}:${n + 1}`;
-      fetch(partUrl(sp, n + 1), { credentials: 'same-origin' })
-        .then((r) => (r.ok ? r.blob() : null))
-        .then((b) => {
-          if (!b || playing.current?.speechId !== sp.speechId) return;
-          next.current = { key: nextKey, url: URL.createObjectURL(b) };
-        })
-        .catch(() => undefined);
-    }
-  }, [partUrl]);
-
   // The lease, and playing while this tab holds it.
   useEffect(() => {
+    const p = player.current!;
     if (!current) {
-      halt();
-      const lease = leaseStore.get();
-      if (lease?.tab === tab) leaseStore.set(null);
+      p.stop();
+      if (leaseStore.get()?.tab === tab) leaseStore.set(null);
       return;
     }
     const sp = current;
@@ -196,87 +280,41 @@ export function useSpeech(organizationId: string | null): SpeechView {
       const now = Date.now();
       const visible = typeof document === 'undefined' || document.visibilityState === 'visible';
       if (!mayPlay(leaseStore.get(), tab, now, visible)) {
-        if (playing.current) halt();
+        if (p.playing) p.stop();
         setState('elsewhere');
         setPos(posStore.get());
         return;
       }
       leaseStore.set({ tab, until: now + LEASE_MS });
-      if (playing.current?.speechId === sp.speechId) return;
+      if (p.playing?.speechId === sp.speechId) return;
       // Plays on from where this or another tab was, else from the start.
       const saved = posStore.get();
       const from = saved?.speechId === sp.speechId ? saved : { speechId: sp.speechId, part: 0, t: 0 };
-      halt();
-      playPart(sp, Math.min(from.part, sp.parts - 1), from.t);
+      p.play(sp, Math.min(from.part, sp.parts - 1), from.t);
     };
     tick();
     const timer = setInterval(tick, TICK_MS);
     return () => clearInterval(timer);
-  }, [current, tab, halt, playPart]);
-
-  // The audio's events: the position as it plays, the next part at the end of one, the end of the speech.
-  useEffect(() => {
-    const a = (audio.current ??= typeof Audio === 'function' ? new Audio() : null);
-    if (!a || !current) return;
-    const sp = current;
-    const onTime = () => {
-      const p = playing.current;
-      if (!p || p.speechId !== sp.speechId) return;
-      const at = { speechId: sp.speechId, part: p.part, t: Math.floor(a.currentTime) };
-      posStore.set(at);
-      setPos(at);
-    };
-    const onEnded = () => {
-      const p = playing.current;
-      if (!p || p.speechId !== sp.speechId) return;
-      if (p.part + 1 < sp.parts) {
-        posStore.set({ speechId: sp.speechId, part: p.part + 1, t: 0 });
-        playPart(sp, p.part + 1);
-      } else {
-        posStore.set(null);
-        halt();
-        setOpen((cur) => cur.filter((s) => s.speechId !== sp.speechId));
-        tell(sp.speechId, 'finished');
-      }
-    };
-    const onError = () => {
-      const p = playing.current;
-      if (!p || p.speechId !== sp.speechId) return;
-      // Once more from its URL (a fetched copy may have gone), then the chip says it failed.
-      if (++failures.current <= 1) { next.current = null; playPart(sp, p.part); } else setState('failed');
-    };
-    a.addEventListener('timeupdate', onTime);
-    a.addEventListener('ended', onEnded);
-    a.addEventListener('error', onError);
-    return () => {
-      a.removeEventListener('timeupdate', onTime);
-      a.removeEventListener('ended', onEnded);
-      a.removeEventListener('error', onError);
-    };
-  }, [current, playPart, halt, tell]);
+  }, [current, tab]);
 
   // Leaving the page (closing the tab, or another app's page in it): the lease goes, so the next page takes over at once.
   useEffect(() => {
     const release = () => { if (leaseStore.get()?.tab === tab) leaseStore.set(null); };
     window.addEventListener('pagehide', release);
-    return () => { window.removeEventListener('pagehide', release); release(); };
+    return () => { window.removeEventListener('pagehide', release); release(); player.current?.stop(); };
   }, [tab]);
 
   const stop = useCallback(() => {
     if (!current) return;
     const id = current.speechId;
-    halt();
+    player.current?.stop();
     posStore.set(null);
     try { localStorage.setItem(STOP_KEY, id); } catch { /* private window */ }
     setOpen((cur) => cur.filter((s) => s.speechId !== id));
     tell(id, 'stopped');
-  }, [current, halt, tell]);
+  }, [current, tell]);
 
-  const resume = useCallback(() => {
-    const a = audio.current;
-    if (!a) return;
-    a.play().then(() => setState('playing')).catch(() => setState('blocked'));
-  }, []);
+  const resume = useCallback(() => player.current?.resume(), []);
 
   return {
     speech: current,

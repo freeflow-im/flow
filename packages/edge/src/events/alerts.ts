@@ -83,7 +83,7 @@ export function alertData(input: AlertInput, now: number, from?: string): AlertD
  */
 export function alertsAs(
   events: DurableObjectStub<Events>, org: DurableObjectStub<Org>,
-  opts: { accountId: string; organizationId: string; invokedBy?: string | null; via?: string | null; now?: () => number },
+  opts: { accountId: string; organizationId: string; invokedBy?: string | null; via?: string | null; now?: () => number; speaker?: string },
 ): AlertOps {
   const now = opts.now ?? Date.now;
   const mine = async () => {

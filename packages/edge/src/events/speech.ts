@@ -75,11 +75,12 @@ export function speechData(input: SpeakInput, now: number, from?: string): { dat
 
 /**
  * The speech operations as `accountId` (the caller's account; a hosted turn's actor). `invokedBy` is the account whose
- * request started a shared agent's turn; `via` marks a personal agent at work. Same as alertsAs.
+ * request started a shared agent's turn; `via` marks a personal agent at work; `speaker` names the assistant the turn runs
+ * as, for the chip. Same as alertsAs.
  */
 export function speechAs(
   events: DurableObjectStub<Events>, org: DurableObjectStub<Org>,
-  opts: { accountId: string; organizationId: string; invokedBy?: string | null; via?: string | null; now?: () => number },
+  opts: { accountId: string; organizationId: string; invokedBy?: string | null; via?: string | null; now?: () => number; speaker?: string },
 ): SpeechOps {
   const now = opts.now ?? Date.now;
   const mine = async () => {
@@ -90,7 +91,8 @@ export function speechAs(
     speak: async (input) => {
       const to = (await org.alertRecipientOf(opts.accountId, opts.invokedBy ?? null)) as { accountId: string; agentName?: string } | null;
       if (!to) throw new ApiError(403, 'no_recipient', 'There is no one to speak to: an agent with no owner cannot speak. Post in a channel instead.');
-      const { data, parts, style } = speechData(input, now(), to.agentName);
+      // The chip names who speaks: the agent, else the assistant the turn runs as (a person's own assistant runs as them).
+      const { data, parts, style } = speechData(input, now(), to.agentName ?? opts.speaker);
       await events.saveSpeech({ id: data.speechId, listener: to.accountId, voice: data.voice, style, parts, createdAt: now() });
       await events.publish({
         type: SPEECH_CREATED, organizationId: opts.organizationId, actor: opts.accountId, audience: `account:${to.accountId}`, ts: new Date(now()).toISOString(), data,
