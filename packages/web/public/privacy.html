@@ -25,7 +25,7 @@
   </head>
   <body>
     <h1>Flow Privacy Policy</h1>
-    <p class="updated">Last updated: December 1, 2026</p>
+    <p class="updated">Last updated: December 3, 2026</p>
 
     <p>
       Flow is a team-chat service ("Flow", "we") operated by Freeflow. This
@@ -81,17 +81,29 @@
     and deleting events and replying to invitations. If you ask your FreeFlow
     assistant to read or change your calendar, it uses this data to do what
     you asked, and only then.</p>
+    <p><strong>Who we share it with.</strong> If you ask your FreeFlow
+    assistant about your calendar, the parts of it needed for your request are
+    sent to the AI provider that runs the assistant, only to answer that
+    request. FreeFlow's own assistant uses Anthropic, whose API terms do not
+    let it train its models on this data. An organization can instead choose
+    an OpenAI, Anthropic or OpenRouter account of its own; that provider's
+    terms with the organization then apply. FreeFlow's hosting providers
+    (below) also process it on our behalf. We share it with no one else.</p>
     <p><strong>How we store it.</strong> We keep a copy of your events so the
     calendar loads quickly and stays in step with Google. The access Google
-    gives us is stored encrypted. Your Google calendar data is visible only to
+    gives us is stored encrypted, and all data is encrypted in transit and at
+    rest. Your Google calendar data is visible only to
     you, unless you choose to share a calendar.</p>
     <p><strong>What we don't do.</strong> We do not sell your Google data, use
-    it for advertising, or share it with anyone except as needed to provide the
-    calendar to you, for security, or to obey the law. No person at FreeFlow
+    it for advertising or lending, or transfer it to anyone except as described
+    above, for security, or to obey the law. No person at FreeFlow
     reads it unless you ask us to for support, it is needed for security, or
-    the law requires it. We do not use it to train or improve AI models.</p>
-    <p><strong>Removing it.</strong> Remove the Google account in FreeFlow
-    Calendar and we delete the copy of its events and the stored access. You
+    the law requires it. We do not use it to develop, improve or train AI models, and FreeFlow's own
+    assistant does not send it to any AI service that would.</p>
+    <p><strong>Removing it.</strong> We keep the copy of your events only
+    while the Google account is connected. Remove the Google account in FreeFlow
+    Calendar and we delete the copy of its events and the stored access at
+    once. You
     can also take back FreeFlow's access at any time at
     <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
     <p>FreeFlow's use and transfer of information received from Google APIs
@@ -100,9 +112,9 @@
     including the Limited Use requirements.</p>
 
     <h2>Where data lives</h2>
-    <p>Flow runs on infrastructure provided by Railway (application hosting),
-    Neon (database), and Cloudflare (file storage and network). These
-    providers process data on our behalf; they do not get to use it for their
+    <p>Flow runs on Cloudflare (application hosting, databases, file storage
+    and network). The FreeFlow Docs plugin for ChatGPT runs on Amazon Web
+    Services. These providers process data on our behalf; they do not get to use it for their
     own purposes. Data is encrypted in transit and at rest.</p>
 
     <h2>Retention and deletion</h2>
