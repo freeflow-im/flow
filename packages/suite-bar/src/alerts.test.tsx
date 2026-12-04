@@ -77,6 +77,18 @@ describe('the alerts under the suite bar', () => {
     expect(JSON.parse(localStorage.getItem('suite-alerts-closed') ?? '{}')).toHaveProperty(['meeting:cal1:abc']);
   });
 
+  it('opens Join for a FreeFlow Meet call on this site in a new tab, and Open in Calendar in this one', async () => {
+    vi.useFakeTimers({ now: T0 - min, toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+    const meet = `${window.location.origin}/meet/abc-defg-hij`;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+      new Response(JSON.stringify(url.startsWith('/v1/calendar/events') ? { events: [event({ conference: { url: meet, label: 'FreeFlow Meet' } })] } : {}), { status: 200 })));
+    render(<SuiteBar tabs={[]} organization={organization} account={account} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(screen.getByRole('link', { name: 'Join' }).getAttribute('href')).toBe(meet);
+    expect(screen.getByRole('link', { name: 'Join' }).getAttribute('target')).toBe('_blank');
+    expect(screen.getByRole('link', { name: 'Open in Calendar' }).getAttribute('target')).toBeNull();
+  });
+
   it('ends on its own five minutes after the start', async () => {
     vi.useFakeTimers({ now: T0 + 4 * min, toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ events: [event()] }), { status: 200 })));
