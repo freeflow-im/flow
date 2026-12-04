@@ -7,6 +7,7 @@ import { BOOKING_SETTINGS_PATH, useBookingLink } from './bookingLink';
 import { isInHome, routeLinksToHome } from './lib/embed';
 import { SuiteMark } from './SuiteMark';
 import { SuiteAlerts, useClosedAlerts, useMeetingAlerts, type SuiteAlert } from './alerts';
+import { SpeechChip, useSpeech } from './speech';
 import { useServerAlerts } from './serverAlerts';
 import { ReconnectLabels, useReconnectNotices } from './calendarAlerts';
 import { useAlertNotifications, useDesktopOff, useDesktopPermission } from './desktopNotify';
@@ -276,6 +277,8 @@ function TheSuiteBar({ tabs, organization, search, assistant, notifications, acc
   const activeOrganization = organization?.entries.find((e) => e.active)?.id ?? null;
   const meetings = useMeetingAlerts(meetingAlerts === false ? null : activeOrganization, closedAlerts);
   const [fromServer, closeOnServer] = useServerAlerts(activeOrganization);
+  // An agent reading aloud (speech.tsx): one tab plays, every tab shows who is speaking, a click stops it.
+  const speech = useSpeech(activeOrganization);
   // A connected calendar that stopped letting FreeFlow in: a short label under the bar, with Reconnect (task 38).
   // Not on Calendar's own page, which has its own banner for this.
   const onCalendar = tabs.find((t) => t.active)?.id === 'calendar';
@@ -553,6 +556,7 @@ function TheSuiteBar({ tabs, organization, search, assistant, notifications, acc
       </nav>
 
       <div className="sb-right">
+        <SpeechChip view={speech} />
         {search &&
           (open ? (
             <form
