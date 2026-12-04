@@ -12,6 +12,7 @@ This file keeps two things:
 
 ## Parity
 
+- **Agents speaking aloud plays on web and desktop only (2026-12-03, Taskboard task 76).** The player is in the suite bar; macOS and iOS do not play `speak` yet (gap to close: same part URLs with AVPlayer).
 - **Pasting images into the Mail and Calendar assistant panels is on web and desktop only (2026-11-30, Taskboard task 68).** Mail and Calendar are web only; macOS and iOS have no assistant panel there (deliberate). Images pasted in Chat reach hosted agents from every client.
 - **Static MCP keys (Raw MCP connect) are made in web Admin only (2026-11-30, Taskboard task 67).** The card is in Admin › Connect an agent and Admin › Agents, which macOS and iOS do not have (deliberate, as for the rest of Admin); `/mcp` accepts the keys from any client.
 - **Mail unread counts capped at 500+ are on web and desktop only (2026-11-30, Taskboard task 66).** Mail and Home are web only; macOS and iOS have no Mail (deliberate).

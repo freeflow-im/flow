@@ -5,16 +5,21 @@
 // agent it sponsors, for `wake`). A wake job's agent acks it, extends its lease and says it is done under /v1/events/jobs.
 import { Hono, type Context } from 'hono';
 import type { ZodTypeAny, z } from 'zod';
-import { AckSubscriptionBody, CreateSubscriptionBody, JobDoneBody, ScheduleWakeBody, ShowAlertBody, UpdateSubscriptionBody } from '@flow/shared';
+import { AckSubscriptionBody, CreateSubscriptionBody, JobDoneBody, ScheduleWakeBody, ShowAlertBody, SpeakBody, StopSpeechBody, UpdateSubscriptionBody } from '@flow/shared';
 import type { Events } from '../events/object';
 import type { ReadQuery } from '../events/core';
 import { subscriptionsAs, wakesAs } from '../events/subscriptions';
 import { alertsAs } from '../events/alerts';
+import { partAudio, speechAs } from '../events/speech';
 import { badRequest, notFound } from '../errors';
 import { ApiError } from '../errors';
 import { resolveAccountCaller, resolveAppCaller, resolveCaller, type AuthEnv } from './auth';
 
-export interface EventRouteEnv extends AuthEnv { EVENTS: DurableObjectNamespace<Events> }
+export interface EventRouteEnv extends AuthEnv {
+  EVENTS: DurableObjectNamespace<Events>;
+  /** The server's OpenAI key: it makes speech audio (events/speech.ts). */
+  OPENAI_API_KEY?: string;
+}
 
 export const eventRoutes = new Hono<{ Bindings: EventRouteEnv }>();
 
@@ -85,6 +90,43 @@ eventRoutes.post('/v1/alerts', async (c) => {
 
 eventRoutes.post('/v1/alerts/:id/close', async (c) => {
   if (!(await (await alertOpsOf(c)).close(c.req.param('id')))) throw notFound('no such alert');
+  return c.json({ ok: true });
+});
+
+// ---- speech (shared/speech.ts, docs/specs/speech.md): an agent reads text aloud to one person --------------------------
+
+/** The caller's speeches in the organization (`?workspace=`), as its account: as alertOpsOf. */
+async function speechOpsOf(c: Context<{ Bindings: EventRouteEnv }>) {
+  const who = await resolveAppCaller(c);
+  if (!who.account) throw new ApiError(403, 'no_account', 'not a member of this organization');
+  const org = who.account.organizationId;
+  c.header('Cache-Control', 'no-store');
+  return speechAs(c.env.EVENTS.get(c.env.EVENTS.idFromName(org)), c.env.ORG.get(c.env.ORG.idFromName(org)), {
+    accountId: who.account.id, organizationId: org, invokedBy: who.invokedBy ?? null, via: who.via ?? null, canSpeak: !!c.env.OPENAI_API_KEY,
+  });
+}
+
+eventRoutes.get('/v1/speech', async (c) => c.json({ speeches: await (await speechOpsOf(c)).open() }));
+
+// The bridge's speak: the tool's input; the server picks who hears it.
+eventRoutes.post('/v1/speech', async (c) => {
+  const body = await bodyOf(SpeakBody, c);
+  return c.json({ speech: await (await speechOpsOf(c)).speak(body) }, 201);
+});
+
+// One part's audio, made as it is asked for (the player fetches the next while one plays).
+eventRoutes.get('/v1/speech/:id/parts/:n', async (c) => {
+  const n = Number(c.req.param('n'));
+  if (!Number.isInteger(n) || n < 0) throw notFound('no such part');
+  const part = await (await speechOpsOf(c)).part(c.req.param('id'), n);
+  if (!part) throw notFound('no such part');
+  return partAudio(c.env.OPENAI_API_KEY, part);
+});
+
+eventRoutes.post('/v1/speech/:id/stop', async (c) => {
+  const { reason } = await bodyOf(StopSpeechBody, c).catch(() => ({ reason: undefined }));
+  await (await speechOpsOf(c)).stop(c.req.param('id'), reason ?? 'stopped');
+  // Stopping one that had stopped is not an error: two tabs may both say so.
   return c.json({ ok: true });
 });
 

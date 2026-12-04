@@ -1,6 +1,6 @@
 // One organization: its database and its sockets. HTTP requests arrive from the Worker with the caller already known.
 import { DurableObject } from 'cloudflare:workers';
-import { MAX_EVENT_DEPTH, SELF_WAKE_MAX_PER_DAY, type AccountDTO, type AlertFrame, type AgentUsageDTO, type AgentUsageRange, type AccountKind, type HostedRuntimeDTO, type MessageDTO, type Event, type MemberRole, type UserDTO, type WorkspaceMemberDTO } from '@flow/shared';
+import { MAX_EVENT_DEPTH, SELF_WAKE_MAX_PER_DAY, type AccountDTO, type AlertFrame, type SpeechFrame, type AgentUsageDTO, type AgentUsageRange, type AccountKind, type HostedRuntimeDTO, type MessageDTO, type Event, type MemberRole, type UserDTO, type WorkspaceMemberDTO } from '@flow/shared';
 import { accountGate, type DirectoryCore } from '../directory/core';
 import { ApiError } from '../errors';
 import { OutboxFlusher } from './outbox';
@@ -1003,8 +1003,8 @@ export class Org extends DurableObject<OrgEnv> {
     return sent;
   }
 
-  /** An `alert.*` event for one account (shared/alerts.ts), from the Events object as it is published: to that account's suite-bar sockets. */
-  pushAlert(accountId: string, frame: AlertFrame): number {
+  /** An `alert.*` or `speech.*` event for one account (shared/alerts.ts), from the Events object as it is published: to that account's suite-bar sockets. */
+  pushAlert(accountId: string, frame: AlertFrame | SpeechFrame): number {
     const text = JSON.stringify(frame);
     let sent = 0;
     for (const s of this.allSockets()) {

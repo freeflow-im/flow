@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ALERT_CLOSED, ALERT_CREATED, type AlertDTO, type AlertFrame } from '@flow/shared';
 import type { SuiteAlert } from './alerts';
+import { SPEECH_FRAME_EVENT, SPEECH_RESYNC_EVENT } from './speech';
 
 /** The socket's backoff after a drop, and the most it waits. */
 const RETRY_FIRST_MS = 1_000;
@@ -69,7 +70,7 @@ export function useServerAlerts(organizationId: string | null): [SuiteAlert[], (
       ws = s;
       s.onopen = () => s.send(JSON.stringify({ op: 'auth', alerts: true }));
       s.onmessage = (m) => {
-        let frame: { op?: string; type?: AlertFrame['type']; data?: AlertFrame['data'] };
+        let frame: { op?: string; type?: string; data?: unknown };
         try { frame = JSON.parse(String(m.data)); } catch { return; }
         if (frame.op === 'hello') {
           // Signed in: what came while the socket was down is read again, and pings keep it.
@@ -77,8 +78,12 @@ export function useServerAlerts(organizationId: string | null): [SuiteAlert[], (
           read();
           clearInterval(ping);
           ping = setInterval(() => { if (s.readyState === WebSocket.OPEN) s.send('{"op":"ping"}'); }, PING_EVERY_MS);
+          window.dispatchEvent(new Event(SPEECH_RESYNC_EVENT));
         } else if (frame.op === 'alert' && frame.type && frame.data) {
-          setOpen((cur) => applyAlertFrame(cur, frame as AlertFrame));
+          setOpen((cur) => applyAlertFrame(cur, frame as unknown as AlertFrame));
+        } else if (frame.op === 'speech' && frame.type && frame.data) {
+          // An agent's speech (speech.tsx) comes down the same socket.
+          window.dispatchEvent(new CustomEvent(SPEECH_FRAME_EVENT, { detail: frame }));
         }
       };
       s.onclose = (e) => {

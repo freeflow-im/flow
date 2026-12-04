@@ -3,7 +3,7 @@
 // One scope, events:read: an agent reads the queues it makes, and sees only events its account may see.
 import { z } from 'zod';
 import { register } from '../registry';
-import { CreateSubscriptionBody } from '@flow/shared';
+import { CreateSubscriptionBody, SPEECH_DEFAULT_VOICE, SPEECH_MAX_CHARS, SPEECH_VOICES } from '@flow/shared';
 import type { SubscriptionOps, WakeOps } from './subscriptions';
 import type { AlertOps } from './alerts';
 import { SEARCH_LIMIT_MAX, type EventSearchOps } from './search';
@@ -262,6 +262,35 @@ export const ALERT_TOOLS: AlertTool[] = [
       }
     },
   },
+  {
+    name: 'speak',
+    title: 'Speak aloud',
+    description: `Reads text aloud to the person you are working for (the person who asked, or your owner), in a natural voice, in FreeFlow on the page they have open. Use it when they ask you to read something to them or to say something out loud ("read me this email", "tell me the summary"). Pass the exact words to say: for an email or a document, read it first and pass its text (leave out headers, links and signatures unless asked). It returns at once and plays in the background while they keep working; long text (up to ${SPEECH_MAX_CHARS} characters) is fine. They can stop it any time. Do not also repeat the same text in your reply: say briefly that you are reading it.`,
+    shape: {
+      text: z.string().trim().min(1).max(SPEECH_MAX_CHARS).describe('The words to say, as plain text. Paragraphs are kept as pauses.'),
+      title: z.string().max(120).optional().describe('A few words shown while it plays: "Email from Dana", "Morning summary".'),
+      voice: z.enum(SPEECH_VOICES).optional().describe(`The voice. Defaults to ${SPEECH_DEFAULT_VOICE}.`),
+      style: z.string().max(300).optional().describe('How to say it, if it matters: "calm and warm", "brisk, like a news reader".'),
+    },
+    scopes: ['events:read'],
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    async run(ctx, input) {
+      try {
+        const started = await ctx.alerts.speak({
+          text: String(input.text ?? ''),
+          ...(input.title ? { title: String(input.title) } : {}),
+          ...(input.voice ? { voice: String(input.voice) } : {}),
+          ...(input.style ? { style: String(input.style) } : {}),
+        });
+        const minutes = Math.max(1, Math.round(started.seconds / 60));
+        return { speech: started, note: `Speaking to ${started.to} now, about ${minutes} minute${minutes === 1 ? '' : 's'}. It plays in the background; they can stop it.` };
+      } catch (err) {
+        const e = err as Error & { code?: string };
+        if (e.code === 'bad_speech' || e.code === 'no_recipient' || e.code === 'speech_unavailable') throw new EventToolError(e.message);
+        throw err;
+      }
+    },
+  },
 ];
 
 /** The event tools a token with these scopes may use (and so sees listed). */
@@ -339,14 +368,14 @@ for (const t of WAKE_TOOLS) {
 for (const t of ALERT_TOOLS) {
   register<{ alerts?: AlertToolContext }>('events', t.name, {
     run: (ctx, input) => {
-      if (!ctx.alerts) throw new EventToolError('Alerts are not available in this conversation.');
+      if (!ctx.alerts) throw new EventToolError(t.name === 'speak' ? 'Speaking is not available in this conversation.' : 'Alerts are not available in this conversation.');
       return t.run(ctx.alerts, input);
     },
     shape: t.shape,
     title: t.title,
     annotations: t.annotations,
     refusal: (e) => e instanceof EventToolError,
-    failure: () => 'The alert could not be shown just now. Try again in a moment.',
+    failure: () => (t.name === 'speak' ? 'The speech could not be started just now. Try again in a moment.' : 'The alert could not be shown just now. Try again in a moment.'),
     needs: 'alerts',
   }, ['mcp', 'assistant']);
 }

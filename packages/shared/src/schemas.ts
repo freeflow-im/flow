@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { DELIVERY_MODES, SCHEDULE_EVERY } from './platform.js';
+import { SPEECH_MAX_CHARS, SPEECH_VOICES } from './speech.js';
 
 // ---- auth ------------------------------------------------------
 /** Email-first: registration takes only an email; name + password are set on
@@ -888,6 +889,18 @@ export const ShowAlertBody = z.object({
   minutes: z.number().int().min(1).max(1440).optional(),
 }).strict();
 export type ShowAlertBody = z.infer<typeof ShowAlertBody>;
+
+/** POST /v1/speech: the bridge's speak tool (shared/speech.ts); the server picks who hears it. */
+export const SpeakBody = z.object({
+  text: z.string().trim().min(1).max(SPEECH_MAX_CHARS),
+  title: z.string().max(120).optional(),
+  voice: z.enum(SPEECH_VOICES).optional(),
+  style: z.string().max(300).optional(),
+}).strict();
+export type SpeakBody = z.infer<typeof SpeakBody>;
+
+/** POST /v1/speech/:id/stop: why it stopped (the player says `finished` at the end). */
+export const StopSpeechBody = z.object({ reason: z.enum(['stopped', 'finished']).optional() });
 
 /** POST /v1/events/jobs/:id/done: how the agent's turn ended, and a line about it. */
 export const JobDoneBody = z.object({

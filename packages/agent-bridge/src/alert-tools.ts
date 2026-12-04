@@ -1,4 +1,4 @@
-// show_alert on the `flow` MCP server (shared/alerts.ts): an alert card at the top of the FreeFlow suite, sent through
+// show_alert and speak on the `flow` MCP server (shared/alerts.ts, shared/speech.ts): an alert card at the top of the FreeFlow suite, sent through
 // POST /v1/alerts as the agent's account in the organization the bridge serves (`?workspace=`). It names no one: the
 // server sends it to the person whose request started this turn (the bridge's `x-flow-invoked-by`), else the agent's
 // owner. Kept apart from mcp-server.ts so the suite runs it against a fake server.
@@ -34,14 +34,30 @@ export const ALERT_TOOLS = [
       required: ['title'],
     },
   },
+  {
+    name: 'speak',
+    description:
+      'Reads text aloud to the person you are working for (the person who asked, or your owner), in a natural voice, in FreeFlow on the page they have open. Use it when they ask you to read something to them or to say something out loud ("read me this email"). Pass the exact words to say: for an email or a document, read it first and pass its text. It returns at once and plays in the background while they keep working; long text (up to 60000 characters) is fine. They can stop it any time. Do not also repeat the same text in your reply.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', maxLength: 60000, description: 'The words to say, as plain text. Paragraphs are kept as pauses.' },
+        title: { type: 'string', description: 'A few words shown while it plays: "Email from Dana".' },
+        voice: { type: 'string', enum: ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'], description: 'The voice. Defaults to coral.' },
+        style: { type: 'string', description: 'How to say it, if it matters: "calm and warm".' },
+      },
+      required: ['text'],
+    },
+  },
 ];
 
 export const ALERT_TOOL_NAMES: ReadonlySet<string> = new Set(ALERT_TOOLS.map((t) => t.name));
 
-export type AlertApi = Pick<FlowApi, 'alerts'>;
+export type AlertApi = Pick<FlowApi, 'alerts' | 'speech'>;
 
 /** show_alert's call: its answer as text, and whether it is an error the agent should read. */
 export async function alertTool(api: AlertApi, workspaceId: string, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  if (name === 'speak') return speakTool(api, workspaceId, args);
   if (name !== 'show_alert') return { text: `unknown tool ${name}`, isError: true };
   if (!workspaceId) return { text: 'show_alert needs a workspace (FLOW_WORKSPACE_ID is not set)', isError: true };
   const title = typeof args.title === 'string' ? args.title.trim() : '';
@@ -60,6 +76,22 @@ export async function alertTool(api: AlertApi, workspaceId: string, name: string
   try {
     const { alert } = await api.alerts<{ alert: { alertId: string; to: string; endsAt: string } }>(workspaceId, body);
     return { text: `alert shown to ${alert.to} until ${alert.endsAt} (id ${alert.alertId})`, isError: false };
+  } catch (err) {
+    if (err instanceof FlowApiError) return { text: err.message, isError: true };
+    throw err;
+  }
+}
+
+/** speak's call (shared/speech.ts): starts the speech and returns at once. */
+async function speakTool(api: AlertApi, workspaceId: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  if (!workspaceId) return { text: 'speak needs a workspace (FLOW_WORKSPACE_ID is not set)', isError: true };
+  const text = typeof args.text === 'string' ? args.text.trim() : '';
+  if (!text) return { text: 'speak needs some text to read', isError: true };
+  const opt = (k: string) => (typeof args[k] === 'string' && (args[k] as string).trim() ? { [k]: (args[k] as string).trim() } : {});
+  try {
+    const { speech } = await api.speech<{ speech: { speechId: string; to: string; seconds: number } }>(workspaceId, { text, ...opt('title'), ...opt('voice'), ...opt('style') });
+    const minutes = Math.max(1, Math.round(speech.seconds / 60));
+    return { text: `speaking to ${speech.to} now, about ${minutes} min, in the background (id ${speech.speechId})`, isError: false };
   } catch (err) {
     if (err instanceof FlowApiError) return { text: err.message, isError: true };
     throw err;

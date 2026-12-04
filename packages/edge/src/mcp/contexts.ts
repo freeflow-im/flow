@@ -27,6 +27,8 @@ export interface McpContextEnv {
   CALENDAR?: DurableObjectNamespace<import('../calendar/object').Calendar>;
   EVENTS?: DurableObjectNamespace<import('../events/object').Events>;
   ORG?: DurableObjectNamespace<import('../org/object').Org>;
+  /** The server's OpenAI key: without it, speak says speech is not set up (events/speech.ts). */
+  OPENAI_API_KEY?: string;
 }
 
 /** The agent fields of a caller context (agents.md §3), as the /mcp door resolves them. */
@@ -119,9 +121,9 @@ export async function mcpContexts(env: McpContextEnv, caller: McpRequestCaller, 
     const alertsGet = () => (alertOps ??= (async () => {
       const w = await who();
       if (!w?.account) throw Object.assign(new Error('no account in this organization'), { status: 403 });
-      return alertsAs(EVENTS.get(EVENTS.idFromName(caller.orgId)), ORG.get(ORG.idFromName(caller.orgId)), { accountId: w.account.id, organizationId: caller.orgId, invokedBy: agent.invokedBy ?? null, via: agent.via ?? null });
+      return alertsAs(EVENTS.get(EVENTS.idFromName(caller.orgId)), ORG.get(ORG.idFromName(caller.orgId)), { accountId: w.account.id, organizationId: caller.orgId, invokedBy: agent.invokedBy ?? null, via: agent.via ?? null, canSpeak: !!env.OPENAI_API_KEY });
     })());
-    alerts = { show: async (x) => (await alertsGet()).show(x), open: async () => (await alertsGet()).open(), close: async (id) => (await alertsGet()).close(id) };
+    alerts = { show: async (x) => (await alertsGet()).show(x), open: async () => (await alertsGet()).open(), close: async (id) => (await alertsGet()).close(id), speak: async (x) => (await alertsGet()).speak(x) };
     events = lazySubscriptions(async () => {
       const w = await plain();
       if (!w?.account) throw Object.assign(new Error('no account in this organization'), { status: 403 });
