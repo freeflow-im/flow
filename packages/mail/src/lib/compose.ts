@@ -1,6 +1,7 @@
 // What Reply, Reply all and Forward put in a new message: the recipients, "Re:"/"Fwd:", the original quoted, and the
 // headers that thread it (In-Reply-To and References). And a saved draft (one an agent wrote, say) opened to edit.
 import type { DocsFile } from './docsFiles';
+import type { DraftSlot } from './draftSlot';
 import { attachmentUrl, type Address, type MessageDetail, type OutgoingMessage } from '../api';
 import { formatAddress, parseAddressList, uniqueAddresses } from './addresses';
 import { escapeHtml, sanitizeEmailHtml, textToHtml } from './sanitize';
@@ -195,6 +196,8 @@ export interface ComposeRequest {
   docs?: DocsFile[];
   /** Opened again with what had been written: closing it asks first. */
   restored?: boolean;
+  /** Where the message is kept in Drafts while it is written (lib/draftSlot.ts): carried along when it opens again. */
+  drafts?: DraftSlot;
 }
 
 /** A message the composer handed over to send (App.tsx sends it while the composer is already gone). */

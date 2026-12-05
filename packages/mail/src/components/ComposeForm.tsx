@@ -4,12 +4,15 @@
 // rich-text body (Editor.tsx), files picked, dropped or chosen from Docs (DocsPicker.tsx). Reply, Reply all and Forward arrive prefilled (lib/compose.ts), as
 // does a saved draft opened to edit (sending it removes it from Drafts). Send checks what it can at once, then hands the
 // message over (`onSend`, an `Outgoing`) and the composer closes: App.tsx sends it while a toast says "Sending…", and offers
-// to open it again if that fails. Closing with something written asks first.
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react';
+// to open it again if that fails. What is written is saved to Drafts as it is written (lib/draftSlot.ts: a moment after the
+// last change, each save replacing the one before), and Send replaces the saved copy. Closing with something written asks
+// whether to leave it in Drafts or delete it; a composer that goes away otherwise (another one opened) leaves it in Drafts.
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { ChevronDown, FileText, Forward, Link2, Loader2, Paperclip, Reply, ReplyAll, Send, Trash2, Upload, X } from 'lucide-react';
 import { hasFlowRef, readFlowRef, whenDragEnds } from '@flow/suite-bar';
 import { attachmentUrl, mailApi, MAX_SEND_BYTES, type Address, type MailAccount } from '../api';
 import { parseAddressList } from '../lib/addresses';
+import { DraftSlot } from '../lib/draftSlot';
 import { isDraftEmpty, tightParagraphs, type AnswerMode, type ComposeDraft, type ComposeMode, type ComposeRequest, type Outgoing } from '../lib/compose';
 import { fileSize } from '../lib/format';
 import { attachedAs, docsFiles, type DocsFile } from '../lib/docsFiles';
@@ -67,14 +70,20 @@ export interface ComposeFormProps {
   onClose(): void;
   /** Send was pressed and the message is fine to send: the composer is done; the caller sends it. */
   onSend(out: Outgoing): void;
-  /** The dialog's title row, given the title and the close button. */
-  header?: ((title: string, close: () => void) => ReactNode) | undefined;
+  /** The dialog's title row, given the title, the close button and the subject. */
+  header?: ((title: string, close: () => void, subject: string) => ReactNode) | undefined;
+  /** Only the title row shows (the dialog minimized); everything written stays. */
+  collapsed?: boolean | undefined;
 }
+
+/** How long after the last change the message is saved to Drafts. */
+export const AUTOSAVE_MS = 1500;
+const SAVE_STATUS = { idle: '', saving: 'Saving…', saved: 'Saved to Drafts', error: 'Could not save to Drafts' } as const;
 
 /** "Ann Lee (ann@x.com)", or the bare address. */
 const recipientText = (a: Address) => (a.name && a.name !== a.address ? `${a.name} (${a.address})` : a.address);
 
-export function ComposeForm({ account, request, variant, handle, onClose, onSend, header }: ComposeFormProps) {
+export function ComposeForm({ account, request, variant, handle, onClose, onSend, header, collapsed }: ComposeFormProps) {
   const inline = variant === 'inline';
   const [mode, setMode] = useState<ComposeMode>(request.mode);
   // The message the current mode started as: what "nothing written" is measured against, and its threading headers.
@@ -91,6 +100,9 @@ export function ComposeForm({ account, request, variant, handle, onClose, onSend
   const [files, setFiles] = useState<FileItem[]>(() => (request.files ?? []).map((f) => ({ id: nextFileId++, ...f, status: 'ready' as const })));
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  // The copy in Drafts: carried over when the message opens again, else a draft opened to edit, else none yet.
+  const [slot] = useState(() => request.drafts ?? new DraftSlot(account.id, request.mode === 'draft' ? request.source ?? null : null));
+  const saveStatus = useSyncExternalStore(slot.subscribe, slot.getStatus);
   const [dragging, setDragging] = useState(false);
   const [picking, setPicking] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -198,7 +210,6 @@ export function ComposeForm({ account, request, variant, handle, onClose, onSend
       // A new message measured from nothing, unless it opened with recipients (the person card's Send mail): those are not something written.
       mode === 'new' && initial.to.length + initial.cc.length + initial.bcc.length === 0 ? null : initial,
     );
-  const requestClose = () => (empty() ? onClose() : setConfirming(true));
 
   /** The recipients with what was typed but not yet a chip; `strict` throws on what is not an address. */
   const recipients = (strict: boolean) => {
@@ -217,7 +228,111 @@ export function ComposeForm({ account, request, variant, handle, onClose, onSend
     files: files.filter((f) => !f.docs && f.status === 'ready' && f.file).map((f) => ({ name: f.name, type: f.type, size: f.size, file: f.file!, forwarded: f.forwarded })),
     docs: files.flatMap((f) => (f.docs ? [f.docs] : [])),
     restored: true,
+    drafts: slot,
   });
+
+  /** The message as it would go now: Send's, and what is saved to Drafts (where nothing is checked). */
+  const message = (r: { to: Address[]; cc: Address[]; bcc: Address[] }, linked: DocsFile[]) => {
+    const links = linksBlock(linked);
+    return {
+      to: r.to,
+      ...(r.cc.length ? { cc: r.cc } : {}),
+      ...(r.bcc.length ? { bcc: r.bcc } : {}),
+      subject,
+      // The links go after what was written, above the folded quote.
+      html: live ? tightParagraphs(live.getHTML()) + links.html + (hiddenQuote ?? '') : links.html + (hiddenQuote ?? ''),
+      text: (live?.getText({ blockSeparator: '\n' }) ?? '') + (links.text ? `\n\n${links.text}` : '') + (hiddenQuote ? `\n\n${quoteText(hiddenQuote)}` : ''),
+      ...(initial.inReplyTo ? { inReplyTo: initial.inReplyTo } : {}),
+      ...(initial.references?.length ? { references: initial.references } : {}),
+    };
+  };
+  /** What is saved to Drafts: the message as it is, with the files that are ready. */
+  const draftPayload = () => {
+    const attached = files.filter((f) => !asLink(f) && f.status === 'ready' && f.file);
+    const linked = files.flatMap((f) => (asLink(f) && f.docs ? [f.docs] : []));
+    return { message: message(recipients(false), linked), files: attached.map((f) => ({ filename: f.name, contentType: f.type, file: f.file! })) };
+  };
+
+  // ---- Drafts: saved a moment after each change; Send, Leave in Drafts and Delete message settle it ----
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Changed since it was last saved. */
+  const dirty = useRef(false);
+  /** Sent, left in Drafts or deleted: nothing more is saved from here. */
+  const finished = useRef(false);
+  const latest = useRef({ draftPayload, empty, loading: false });
+  latest.current = { draftPayload, empty, loading: files.some((f) => f.status === 'loading') };
+  const stopTimer = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+  };
+  const saveNow = () => {
+    stopTimer();
+    if (finished.current) return;
+    // Files still arriving (a forward's, from Docs) go in the next save, once they are here.
+    if (latest.current.loading) return void (timer.current = setTimeout(saveNow, AUTOSAVE_MS));
+    if (!dirty.current || latest.current.empty()) return;
+    dirty.current = false;
+    void slot.save(latest.current.draftPayload());
+  };
+  const [edits, setEdits] = useState(0);
+  useEffect(() => {
+    if (!live) return;
+    const bump = () => setEdits((n) => n + 1);
+    live.on('update', bump);
+    return () => void live.off('update', bump);
+  }, [live]);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) return void (first.current = false);
+    if (finished.current) return;
+    dirty.current = true;
+    stopTimer();
+    timer.current = setTimeout(saveNow, AUTOSAVE_MS);
+    // saveNow reads what is current through `latest`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [edits, to, cc, bcc, subject, files, hiddenQuote, mode]);
+  // Gone without Send, Leave or Delete (another message opened in its place, the page left): what changed goes to Drafts.
+  // A layout effect, so the editor is still there to read.
+  useLayoutEffect(
+    () => () => {
+      stopTimer();
+      if (finished.current || !dirty.current) return;
+      try {
+        if (latest.current.empty()) return;
+        const payload = latest.current.draftPayload();
+        dirty.current = false;
+        void slot.save(payload);
+      } catch {
+        // The editor already torn down (StrictMode's trial unmount): nothing changed to keep.
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  const finish = () => {
+    stopTimer();
+    finished.current = true;
+    onClose();
+  };
+  /** Close (X, Escape, the bin): nothing written goes at once; else ask whether to leave it in Drafts or delete it. */
+  const requestClose = () => {
+    if (!empty()) return setConfirming(true);
+    // Nothing written. A draft opened to edit stays as it was (put back if a save had changed it); one this composer made goes.
+    if (!slot.existing) void slot.discard();
+    else if (slot.busy || dirty.current || slot.status !== 'idle') void slot.save(draftPayload());
+    finish();
+  };
+  const leaveInDrafts = () => {
+    setConfirming(false);
+    if (dirty.current || !slot.ref) void slot.save(draftPayload());
+    finish();
+  };
+  const deleteMessage = () => {
+    setConfirming(false);
+    void slot.discard();
+    finish();
+  };
 
   /** Checks what can be checked at once and hands the message over; what is wrong stays here, said above Send. */
   const send = async () => {
@@ -244,25 +359,18 @@ export function ComposeForm({ account, request, variant, handle, onClose, onSend
           setSharing(false);
         }
       }
-      const links = linksBlock(linked);
+      // The copy saved in Drafts goes once this is sent (a save under way is waited for, so it is the newest).
+      stopTimer();
+      finished.current = true;
+      const saved = slot.busy ? await slot.settled() : slot.ref;
       onSend({
         accountId: account.id,
-        message: {
-          to: r.to,
-          ...(r.cc.length ? { cc: r.cc } : {}),
-          ...(r.bcc.length ? { bcc: r.bcc } : {}),
-          subject,
-          // The links go after what was written, above the folded quote.
-          html: live ? tightParagraphs(live.getHTML()) + links.html + (hiddenQuote ?? '') : links.html,
-          text: (live?.getText({ blockSeparator: '\n' }) ?? '') + (links.text ? `\n\n${links.text}` : '') + (hiddenQuote ? `\n\n${quoteText(hiddenQuote)}` : ''),
-          ...(initial.inReplyTo ? { inReplyTo: initial.inReplyTo } : {}),
-          ...(initial.references?.length ? { references: initial.references } : {}),
-          ...(mode === 'draft' && request.source ? { replacesDraft: request.source } : {}),
-        },
+        message: { ...message(r, linked), ...(saved ? { replacesDraft: saved } : {}) },
         files: attached.map((f) => ({ filename: f.name, contentType: f.type, file: f.file! })),
         request: snapshot(r),
       });
     } catch (e) {
+      finished.current = false;
       setError(e instanceof Error ? e.message : String(e));
       setFieldsOpen(true);
     }
@@ -390,7 +498,8 @@ export function ComposeForm({ account, request, variant, handle, onClose, onSend
         addFromDocs([docsFileOfRef(ref)], true);
       }}
     >
-      {header?.(TITLES[mode], requestClose)}
+      {header?.(TITLES[mode], requestClose, subject)}
+      <div className={cn('flex min-h-0 flex-1 flex-col', collapsed && 'hidden')}>
       <div className={cn('flex min-h-0 flex-1 flex-col', inline ? 'px-3' : 'overflow-y-auto px-4')}>
         {inline ? (
           <div className="flex min-h-[40px] items-center gap-1 border-b border-hairline text-[14px]">
@@ -491,24 +600,28 @@ export function ComposeForm({ account, request, variant, handle, onClose, onSend
           </DropdownMenuContent>
         </DropdownMenu>
         <span className={cn('text-xs text-muted', total > MAX_SEND_BYTES && 'text-danger')}>{total > 0 && `${fileSize(total)} of 20 MB`}</span>
-        <Button variant="ghost" size="icon-sm" className="ml-auto" title="Discard" aria-label="Discard draft" onClick={requestClose}>
+        <span role="status" className={cn('ml-auto text-xs text-muted', saveStatus === 'error' && 'text-danger')} data-draft-status={saveStatus}>
+          {SAVE_STATUS[saveStatus]}
+        </span>
+        <Button variant="ghost" size="icon-sm" title="Delete" aria-label="Delete draft" onClick={requestClose}>
           <Trash2 />
         </Button>
+      </div>
       </div>
       {picking && <DocsPicker onPick={addFromDocs} onClose={() => setPicking(false)} />}
       {confirming && (
         <Dialog open onOpenChange={(o) => !o && setConfirming(false)}>
           <DialogContent className="max-w-sm">
             <DialogHeader>
-              <DialogTitle>Discard this draft?</DialogTitle>
-              <DialogDescription>{mode === 'draft' ? 'Your changes will be lost. The saved draft stays in Drafts.' : 'What you have written will be lost. Drafts are not saved yet.'}</DialogDescription>
+              <DialogTitle>Leave this message in Drafts?</DialogTitle>
+              <DialogDescription>It is saved in Drafts, where you can open it to finish it later. Or delete it now.</DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setConfirming(false)}>
-                Keep writing
+              <Button variant="outline" className="text-danger hover:text-danger" onClick={deleteMessage}>
+                Delete message
               </Button>
-              <Button variant="destructive" onClick={onClose}>
-                Discard
+              <Button autoFocus onClick={leaveInDrafts}>
+                Leave in Drafts
               </Button>
             </DialogFooter>
           </DialogContent>

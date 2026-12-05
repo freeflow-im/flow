@@ -31,6 +31,7 @@ import { fetchBody, keys, prefetchThread, useAccounts, useFolders, useMessageAct
 import { useMailAssistant } from './hooks/assistant';
 import { SETTING_UP, useAccountState, useOrganizations } from './hooks/organization';
 import { mailContext, setAssistantOpen, useAssistantOpen, type MessageRef, type ReplyOpened, type ReplyRequest } from './lib/assistant';
+import { onDraftsChanged } from './lib/draftSlot';
 import { cidUrlOf, draftFromMailto, emptyDraft, fromDraft, prefill, type AnswerMode, type ComposeDraft, type ComposeMode, type ComposeRequest, type Outgoing } from './lib/compose';
 import type { Notice } from './lib/notice';
 import { sendInBackground } from './lib/outgoing';
@@ -581,6 +582,24 @@ export function App() {
     openCompose(account.id, { mode: 'draft', draft: fromDraft(m, cidUrlOf(account.id, m)), source: { folder: m.folder, uid: m.uid }, ...(openId ? { threadId: openId } : {}) });
   }, [pendingDraft, thread.data, threadLoaded, account, openId, openCompose]);
 
+  // A draft opened from Drafts opens in Compose to go on writing it (as Gmail does), once its conversation has loaded; the
+  // reading pane closes, since the composer's saves replace the copy it shows.
+  const [editDraftId, setEditDraftId] = useState<string | null>(null);
+  const openListRow = (id: string) => {
+    if (folderInfo?.specialUse === 'drafts') setEditDraftId(id);
+    openThread(id);
+  };
+  useEffect(() => {
+    if (!editDraftId) return;
+    if (openId !== editDraftId) return setEditDraftId(null);
+    if (!threadLoaded || thread.data!.threadId !== editDraftId) return;
+    const m = [...thread.data!.messages].reverse().find((x) => x.folder === folder && !x.sending);
+    if (!m || m.bodyPending) return;
+    setEditDraftId(null);
+    startCompose('draft', m);
+    setOpenId(null);
+  }, [editDraftId, openId, thread.data, threadLoaded, folder, startCompose]);
+
   // The assistant's draft_mail_reply: its message is shown, and once its body has loaded the reply opens under it with the
   // assistant's text above the quote (in the dialog on a narrow screen, or when a reply with something in it is already open).
   const [pendingReply, setPendingReply] = useState<(ReplyRequest & { done(r: ReplyOpened): void; fetched: boolean }) | null>(null);
@@ -671,6 +690,17 @@ export function App() {
     [qc],
   );
 
+  // A composer saved (or deleted) its draft: the Drafts folder's list and the folder counts show it.
+  useEffect(
+    () =>
+      onDraftsChanged((accountId, folder) => {
+        void qc.invalidateQueries({ queryKey: ['mail', 'threads', accountId, folder] });
+        void qc.invalidateQueries({ queryKey: ['mail', 'messages', accountId, folder] });
+        void qc.invalidateQueries({ queryKey: keys.folders(accountId) });
+      }),
+    [qc],
+  );
+
   const chat = useMailAssistant({
     org,
     context: () => {
@@ -725,8 +755,8 @@ export function App() {
   // The keyboard, as in other mail apps. Not while typing, and not under a dialog.
   const keyState = useRef({ visible, cursorId, openId, narrow: stacked });
   keyState.current = { visible, cursorId, openId, narrow: stacked };
-  const handlers = useRef({ archive, remove, toggleSeen, toggleMute, startCompose });
-  handlers.current = { archive, remove, toggleSeen, toggleMute, startCompose };
+  const handlers = useRef({ archive, remove, toggleSeen, toggleMute, startCompose, openListRow });
+  handlers.current = { archive, remove, toggleSeen, toggleMute, startCompose, openListRow };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
@@ -764,7 +794,7 @@ export function App() {
           pane.current?.step(-1);
           break;
         case 'Enter':
-          if (cur !== null) setOpenId(cur);
+          if (cur !== null) h.openListRow(cur);
           else return;
           break;
         case 'e':
@@ -990,7 +1020,7 @@ export function App() {
       readingPane={narrow ? undefined : { value: readingPane, onChange: setReadingPane }}
       dense={!narrow && readingPane === 'full'}
       onRowAction={(t, a) => (a === 'archive' ? archive([t.threadId]) : a === 'delete' ? remove([t.threadId]) : setSeen(t.uids, a === 'read'))}
-      onOpen={openThread}
+      onOpen={openListRow}
       onDropDocs={(threadId, file) => {
         openThread(threadId);
         setDropReply({ threadId, docs: [file] });

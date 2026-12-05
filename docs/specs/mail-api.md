@@ -140,7 +140,10 @@ interface MessageDetail extends Omit<MessageSummary, 'attachments'> {
   recipients, bodies, threading and attachments, as `send` does, Sent copy included), then deletes it. Drafts folder only.
 - A draft is read like any message (`GET .../messages/:uid?folder=Drafts`). Mail shows **Edit draft** on a message in Drafts:
   Compose opens prefilled from it (`lib/compose.ts` `fromDraft`, its attachments carried over as a forward's are) and sends
-  with `replacesDraft`, so the draft leaves Drafts once sent. Closing Compose leaves the saved draft as it was.
+  with `replacesDraft`, so the draft leaves Drafts once sent. Clicking a draft in Drafts opens it in Compose directly.
+- **Autosave (2026-12-04)**: Compose saves to Drafts 1.5 s after the last change (`lib/draftSlot.ts`). Saves run one at a time, and each
+  passes the previous copy as `replacesDraft`, so one copy is left. Send passes the newest copy as `replacesDraft`.
+  Closing with something written asks **Leave in Drafts** or **Delete message**; Delete message deletes the copy (`DELETE …/drafts/:uid`).
 
 ### The Mail tools for agents
 
@@ -389,8 +392,8 @@ from it and the server is asked only for what is new.
 ## Writing and sending in the client (2026-11-06)
 
 - **One composer, two frames**: `packages/mail/src/components/ComposeForm.tsx` is the composer (recipients as chips, the
-  subject, the editor, files, Send / attach / discard, "Discard this draft?" before dropping what was written); `Compose.tsx`
-  frames it as a dialog (full screen under 900px), `InlineCompose.tsx` as a card in the conversation.
+  subject, the editor, files, Send / attach / delete, "Leave in Drafts" or "Delete message" on close, autosaved to Drafts); `Compose.tsx`
+  frames it as a dialog (full screen under 900px; on wide screens it minimizes to a title bar docked at the bottom), `InlineCompose.tsx` as a card in the conversation.
 - **Reply, Reply all and Forward answer inline on wide screens** (900px and over): from the toolbar, a message's own buttons,
   the end of the thread or r / a / f, `ThreadView` opens the card under the message answered (after the last one, usually):
   the person's avatar, a mode button with a caret (a menu switches between the three; what was written stays, recipients,
@@ -404,7 +407,7 @@ from it and the server is asked only for what is new.
   and the composer as it was) to App.tsx (`lib/outgoing.ts` `sendInBackground`): the toast says "Sending…" while the pictures
   become inline parts, the files base64, the 20 MB check and `send` run, then "Message sent." (lists, threads and folders
   refetched; a sent draft's conversation closes) or "Could not send: <reason>" with **Open**, which puts the composer back as it
-  was (inline under its message when that conversation is open on a wide screen, else the dialog). Drafts are not autosaved.
+  was (inline under its message when that conversation is open on a wide screen, else the dialog). Drafts are autosaved (Drafts, above).
 - Tests: `ThreadView.test.tsx` (answering in the conversation), `Compose.test.tsx`, `lib/outgoing.test.ts`.
 
 ## Opening a message

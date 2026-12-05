@@ -113,6 +113,7 @@ export function sampleMailbox(): Mailbox {
   };
   const folders: MailFolder[] = [
     { path: 'INBOX', name: 'INBOX', delimiter: '/', specialUse: 'inbox', unread: 0, total: 0 },
+    { path: 'Drafts', name: 'Drafts', delimiter: '/', specialUse: 'drafts', unread: 0, total: 0 },
     { path: 'Sent', name: 'Sent', delimiter: '/', specialUse: 'sent', unread: 0, total: 0 },
     { path: 'Archive', name: 'Archive', delimiter: '/', specialUse: 'archive', unread: 0, total: 0 },
     { path: 'Trash', name: 'Trash', delimiter: '/', specialUse: 'trash', unread: 0, total: 0 },

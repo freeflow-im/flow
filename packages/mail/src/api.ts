@@ -304,6 +304,9 @@ export const mailApi = {
     request<{ ok: true; senders: string[]; previous: { address: string; category: Category | null }[] }>('POST', `${base(accountId)}/messages/category`, body),
   setSenderTabs: (accountId: string, senders: { address: string; category: Category | null }[]) => request<{ ok: true }>('POST', `${base(accountId)}/senders/category`, { senders }),
   send: (accountId: string, message: OutgoingMessage) => request<{ ok: true; messageId: string }>('POST', `${base(accountId)}/send`, message),
+  /** Saves a message to Drafts (replacing `replacesDraft`, when given): docs/specs/mail-api.md, Drafts. */
+  saveDraft: (accountId: string, message: OutgoingMessage) => request<{ ok: true; folder: string; uid: number | null; messageId: string }>('POST', `${base(accountId)}/drafts`, message),
+  deleteDraft: (accountId: string, folder: string, uid: number) => request<{ ok: true }>('DELETE', `${base(accountId)}/drafts/${uid}${query({ folder })}`),
 };
 
 // ---- Invitations, through Calendar (packages/edge src/calendar/invites.ts; docs/specs/calendar.md §14) -------------------
