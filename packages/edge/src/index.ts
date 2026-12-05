@@ -96,6 +96,8 @@ export interface Env extends ProxyEnv, AuthEnv {
   GOOGLE_CALENDAR_CLIENT_SECRET?: string;
   /** `full`: Google Calendar asks for the full `calendar` scope too and lists every calendar (calendar.md §13.4). */
   GOOGLE_CALENDAR_SCOPE?: string;
+  /** Sign-in addresses, comma-separated: only their new Google Calendar connections use Calendar's own client. Unset, everyone's. */
+  GOOGLE_CALENDAR_USERS?: string;
   /** The OAuth callback's address when it is not the Worker's own origin (local dev). */
   GOOGLE_REDIRECT_URL?: string;
   /** Seals Chat's messages and files, and the passwords of mail and calendar accounts (org/crypto). A secret. */

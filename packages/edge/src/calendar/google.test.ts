@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ApiError } from '../errors';
 import { googleCallback, type CallbackDeps } from '../routes/calendar';
-import { GOOGLE_FULL_SCOPE, GOOGLE_SCOPE, STATE_TTL_MS, calendarClient, consentUrl, googleScope, grantsCalendarList, grantsEvents, exchangeCode, googlePrincipal, openState, refreshAccess, returnUrl, sealState } from './google';
+import { GOOGLE_FULL_SCOPE, GOOGLE_SCOPE, STATE_TTL_MS, calendarClient, clientOf, connectionFor, consentUrl, googleScope, grantsCalendarList, grantsEvents, exchangeCode, googlePrincipal, openState, refreshAccess, returnUrl, sealState } from './google';
 
 beforeAll(() => { process.env.FLOW_DATA_KEY ??= randomBytes(32).toString('base64'); });
 
@@ -76,6 +76,22 @@ describe('the calendar scope and client settings', () => {
     expect(calendarClient({ GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'as', GOOGLE_CALENDAR_CLIENT_ID: 'b' })).toEqual({ clientId: 'a', clientSecret: 'as' });
     expect(calendarClient({})).toBeNull();
   });
+
+  const both = { GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'as', GOOGLE_CALENDAR_CLIENT_ID: 'b', GOOGLE_CALENDAR_CLIENT_SECRET: 'bs', GOOGLE_CALENDAR_SCOPE: 'full' };
+  it('gives Calendar\'s own client and scope to everyone, or only to GOOGLE_CALENDAR_USERS when set', () => {
+    expect(connectionFor(both, 'ann@x.com')).toEqual({ kind: 'calendar', client: { clientId: 'b', clientSecret: 'bs' }, scope: GOOGLE_FULL_SCOPE });
+    const some = { ...both, GOOGLE_CALENDAR_USERS: ' Review@freeflow.im , me@x.com' };
+    expect(connectionFor(some, 'review@FreeFlow.im')).toEqual({ kind: 'calendar', client: { clientId: 'b', clientSecret: 'bs' }, scope: GOOGLE_FULL_SCOPE });
+    expect(connectionFor(some, 'ann@x.com')).toEqual({ kind: 'signin', client: { clientId: 'a', clientSecret: 'as' }, scope: GOOGLE_SCOPE });
+    expect(connectionFor({ GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'as' }, 'ann@x.com')).toEqual({ kind: 'signin', client: { clientId: 'a', clientSecret: 'as' }, scope: GOOGLE_SCOPE });
+    expect(connectionFor({}, 'ann@x.com')).toBeNull();
+  });
+
+  it('refreshes an account with the client that issued its tokens; one without a kind has sign-in\'s', () => {
+    expect(clientOf(both, 'calendar')).toEqual({ clientId: 'b', clientSecret: 'bs' });
+    expect(clientOf(both, undefined)).toEqual({ clientId: 'a', clientSecret: 'as' });
+    expect(clientOf({ GOOGLE_CALENDAR_CLIENT_ID: 'b', GOOGLE_CALENDAR_CLIENT_SECRET: 'bs' }, undefined)).toEqual({ clientId: 'b', clientSecret: 'bs' });
+  });
 });
 
 describe('the token endpoint', () => {
@@ -106,6 +122,17 @@ describe('the callback', () => {
     const to = await googleCallback({ code: 'c', state: state() }, env, url, { ...ok, connect: async (owner, grant) => { got = { owner, grant }; return { id: 'acct-1' }; } });
     expect(to).toBe('https://app.freeflow.im/calendar/?connected=acct-1');
     expect(got).toEqual({ owner: { accountId: 'a1', userId: 'u1' }, grant: { email: 'ann@gmail.com', displayName: 'Ann', refreshToken: 'rt', accessToken: 'at', expiresAt: 1, listAll: false } });
+  });
+
+  it('finishes with the client the consent started with, and marks the grant as Calendar\'s own client\'s', async () => {
+    const two = { WEB_URL_BASE: 'https://app.freeflow.im', GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'as', GOOGLE_CALENDAR_CLIENT_ID: 'b', GOOGLE_CALENDAR_CLIENT_SECRET: 'bs' } as never;
+    const used: string[] = []; let grant: unknown;
+    const deps: CallbackDeps = { ...ok, exchange: async (code, client) => { used.push(client.clientId); return ok.exchange(code, client, ''); }, connect: async (_o, g) => { grant = g; return { id: 'acct-1' }; } };
+    await googleCallback({ code: 'c', state: sealState({ accountId: 'a1', userId: 'u1', returnTo: 'https://app.freeflow.im/calendar/', client: 'calendar' }) }, two, url, deps);
+    expect(grant).toMatchObject({ client: 'calendar' });
+    await googleCallback({ code: 'c', state: state() }, two, url, deps);
+    expect(grant).not.toHaveProperty('client');
+    expect(used).toEqual(['b', 'a']);
   });
 
   it('goes back with ?error for a refusal, an expired state, a missing scope, and a failure', async () => {

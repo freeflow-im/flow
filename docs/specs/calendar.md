@@ -706,5 +706,10 @@ What `platform.md` §3.5 and phase 4 item 2 describe, as built: iTIP between Cal
   `GOOGLE_CLIENT_ID` serves Calendar as before) and `GOOGLE_CALENDAR_SCOPE=full` (the consent asks for `calendar` beside
   `calendar.events`). A grant with the full scope marks the account `server.googleListAll`: the driver lists the person's
   calendar list (`users/me/calendarList`, the primary one first, free/busy-only ones left out), and calendars added by ID
-  still come. A refresh token works only with the client that issued it, so accounts connected through the old client must
-  reconnect after the switch.
+  still come. A refresh token works only with the client that issued it, so each account keeps the client that issued its
+  tokens (`server.googleClient: 'calendar'` for Calendar's own; none means sign-in's) and refreshes with it: accounts made
+  before the switch keep working on the old client, and move to the full scope when they reconnect.
+  `GOOGLE_CALENDAR_USERS` (sign-in addresses, comma-separated), when set, gives Calendar's own client and scope only to
+  those people's new connections — Google's reviewers and our own accounts while the scope is in review — and everyone else
+  keeps sign-in's client with `calendar.events` (2026-12-03). The consent's sealed state names the client it started with,
+  so the callback finishes with the same one.

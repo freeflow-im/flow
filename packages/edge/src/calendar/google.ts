@@ -33,16 +33,44 @@ export const grantsCalendarList = (scope: string) => scope.split(' ').includes(C
 export const STATE_TTL_MS = 10 * 60_000;
 
 export interface GoogleClient { clientId: string; clientSecret: string }
+/** Which OAuth client issued a connection's tokens: Calendar's own (GOOGLE_CALENDAR_CLIENT_*), or sign-in's. */
+export type GoogleClientKind = 'calendar' | 'signin';
+type ClientEnv = { GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_CALENDAR_CLIENT_ID?: string; GOOGLE_CALENDAR_CLIENT_SECRET?: string };
+type ConnectEnv = ClientEnv & { GOOGLE_CALENDAR_SCOPE?: string; GOOGLE_CALENDAR_USERS?: string };
+const calendarPair = (env: ClientEnv): GoogleClient | null =>
+  env.GOOGLE_CALENDAR_CLIENT_ID && env.GOOGLE_CALENDAR_CLIENT_SECRET ? { clientId: env.GOOGLE_CALENDAR_CLIENT_ID, clientSecret: env.GOOGLE_CALENDAR_CLIENT_SECRET } : null;
+const signinPair = (env: ClientEnv): GoogleClient | null =>
+  env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } : null;
 /**
- * Google Calendar's OAuth client: GOOGLE_CALENDAR_CLIENT_ID / _SECRET when set (a project verified for the calendar
- * scopes, apart from sign-in's), else sign-in's GOOGLE_CLIENT_ID / _SECRET. Null when neither pair is set.
+ * Whether Google Calendar is on: Calendar's own client (GOOGLE_CALENDAR_CLIENT_ID / _SECRET, a project verified for the
+ * calendar scopes), else sign-in's GOOGLE_CLIENT_ID / _SECRET. Null when neither pair is set.
  */
-export function calendarClient(env: { GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GOOGLE_CALENDAR_CLIENT_ID?: string; GOOGLE_CALENDAR_CLIENT_SECRET?: string }): GoogleClient | null {
-  if (env.GOOGLE_CALENDAR_CLIENT_ID && env.GOOGLE_CALENDAR_CLIENT_SECRET) return { clientId: env.GOOGLE_CALENDAR_CLIENT_ID, clientSecret: env.GOOGLE_CALENDAR_CLIENT_SECRET };
-  return env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } : null;
+export function calendarClient(env: ClientEnv): GoogleClient | null {
+  return calendarPair(env) ?? signinPair(env);
 }
-/** `accountId`: the account whose Calendar object the connection goes to (platform.md §3.6); `userId`, its holder. */
-export interface OAuthState { accountId: string; userId: string; nonce: string; returnTo: string; exp: number }
+/**
+ * The client and scopes a new connection by this FreeFlow user uses (calendar.md §13.4). Calendar's own client, with
+ * GOOGLE_CALENDAR_SCOPE, goes to everyone, or only to the sign-in addresses in GOOGLE_CALENDAR_USERS when that is set
+ * (Google's reviewers and our own accounts while the scope is in review); everyone else keeps sign-in's client and
+ * `calendar.events`.
+ */
+export function connectionFor(env: ConnectEnv, userEmail: string): { kind: GoogleClientKind; client: GoogleClient; scope: string } | null {
+  const own = calendarPair(env);
+  const users = (env.GOOGLE_CALENDAR_USERS ?? '').split(',').map((u) => u.trim().toLowerCase()).filter(Boolean);
+  if (own && (!users.length || users.includes(userEmail.trim().toLowerCase()))) return { kind: 'calendar', client: own, scope: googleScope(env.GOOGLE_CALENDAR_SCOPE) };
+  const signin = signinPair(env);
+  if (!signin) return null;
+  return { kind: 'signin', client: signin, scope: own ? GOOGLE_SCOPE : googleScope(env.GOOGLE_CALENDAR_SCOPE) };
+}
+/**
+ * The client that issued an account's tokens, which alone can refresh them. An account from before the kind was kept
+ * has sign-in's (production's only client then).
+ */
+export function clientOf(env: ClientEnv, kind?: GoogleClientKind): GoogleClient | null {
+  return kind === 'calendar' ? calendarPair(env) : signinPair(env) ?? calendarPair(env);
+}
+/** `accountId`: the account whose Calendar object the connection goes to (platform.md §3.6); `userId`, its holder; `client`, the OAuth client the consent was started with. */
+export interface OAuthState { accountId: string; userId: string; nonce: string; returnTo: string; exp: number; client?: GoogleClientKind }
 
 const b64url = (b: Buffer) => b.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const fromB64url = (s: string) => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
