@@ -2311,3 +2311,11 @@ one-recipient MCP correction).
   `calendar` scope, which the OAuth project is not verified for ("Google hasn't verified this app"); `calendar.events` is.
 - **Accepted cost: a Google account shows its primary calendar only**, since `calendar.events` cannot list calendars.
   Accounts connected through CalDAV keep it until they reconnect.
+
+## 2026-12-07 — The Worker speaks the native apps' one-socket protocol (Taskboard task 80)
+
+- **Old clients' plain `/v1/ws` is relayed by the Worker, not fixed by a native release** (Scott: an iOS release is very
+  hard). Since the move to Cloudflare the native apps got no live events (404 on `/v1/ws`). The relay holds one client
+  socket and one per organization in the Worker request, and pings the client every 30 s. The native one-socket-per-
+  organization change (local branch `native/socket-per-org-wip`) can ship with a later release; the relay stays for
+  apps that have not updated.

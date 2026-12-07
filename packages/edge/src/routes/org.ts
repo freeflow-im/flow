@@ -12,6 +12,7 @@ import { publishPlatformDomain, type PlatformDnsEnv } from '../directory/provide
 import { organizationDomain } from '../directory/addresses';
 import { hostedMailEnabled, mailProviderFor, type MailProviderEnv } from '../mailprovider/index';
 import { calendarClient } from '../calendar/google';
+import { LegacySocketRelay } from '../legacySocket';
 
 export interface OrgRouteEnv extends AuthEnv, PlatformDnsEnv, MailProviderEnv {
   BLOBS: R2Bucket;
@@ -53,11 +54,46 @@ export const orgRoutes = new Hono<{ Bindings: OrgRouteEnv }>();
 /** One socket per organization: `/v1/ws?workspace=<id>` (docs/specs/cloudflare-spikes.md, spike A). */
 orgRoutes.get('/v1/ws', async (c) => {
   const id = c.req.query('workspace');
+  // A client that opens one socket for everything (the native apps, older bridges): the Worker relays it (legacySocket.ts).
+  if (id === undefined && c.req.header('upgrade')?.toLowerCase() === 'websocket') return legacySocket(c);
   if (!id || !/^[0-9a-f-]{36}$/.test(id)) throw notFound('name an organization: /v1/ws?workspace=<id>');
   // An id nobody belongs to would wake (and make) an object for nothing; the socket still authenticates in its first frame.
   if (!(await directory(c, 'organizationKnown', id))) throw notFound('no such organization');
   return orgStub(c, id).fetch(c.req.raw);
 });
+
+/** `/v1/ws` with no organization: one socket to the client, one to each of its organizations, merged (legacySocket.ts). */
+function legacySocket(c: C): Response {
+  const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
+  server.accept();
+  const origin = new URL(c.req.url).origin;
+  const relay = new LegacySocketRelay(server, {
+    authenticate: async (token) => {
+      const { user } = await directory(c, 'authenticate', token);
+      return user ? { userId: user.id } : null;
+    },
+    organizationsOf: (userId) => directory(c, 'organizationsOf', userId) as Promise<string[]>,
+    open: async (organizationId, onFrame, onClose) => {
+      const res = await orgStub(c, organizationId).fetch(new Request(`${origin}/v1/ws?workspace=${organizationId}`, { headers: { upgrade: 'websocket' } }));
+      const ws = res.webSocket;
+      if (!ws) throw new Error(`organization ${organizationId} refused the socket (${res.status})`);
+      ws.accept();
+      ws.addEventListener('message', (e) => onFrame(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data as ArrayBuffer)));
+      ws.addEventListener('close', onClose);
+      ws.addEventListener('error', onClose);
+      return ws;
+    },
+    newSessionId: () => crypto.randomUUID(),
+    setInterval: (fn, ms) => setInterval(fn, ms),
+    clearInterval: (h) => clearInterval(h as number),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as number),
+  });
+  server.addEventListener('message', (e) => relay.onClientMessage(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data as ArrayBuffer)));
+  server.addEventListener('close', () => relay.onClientClose());
+  server.addEventListener('error', () => relay.onClientClose());
+  return new Response(null, { status: 101, webSocket: client });
+}
 
 /** The organizations a person belongs to, each answered by its own object. */
 orgRoutes.get('/v1/me/workspaces', async (c) => {
