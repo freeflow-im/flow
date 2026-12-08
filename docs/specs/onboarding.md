@@ -5,7 +5,8 @@ Status: built 2026-11-17 (branch `onboarding/workspace-setup`). Design: the "Fre
 
 ## 1. What a new person sees
 
-1. **Welcome** (`/`, signed out only). One page that says what FreeFlow is: the five apps stacked in one workspace,
+1. **Welcome** (freeflow.im's home page since 2026-12-07, `freeflowhome/public/index.html`; a signed-out visitor at
+   the app's `/` goes to `/login`). One page that says what FreeFlow is: the five apps stacked in one workspace,
    people joining from the left, agents (hosted and connected over MCP) from the right. "Set up your workspace" goes to
    sign-up; "Sign in" to Chat's sign-in. A signed-in visitor, or any `/` address with a query (sign-in links, `?next=`,
    `?signup=`), goes to `/chat` as before.

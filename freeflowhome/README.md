@@ -1,7 +1,9 @@
 # Freeflow — home page
 
-The page at <https://freeflow.im>. It lists every Freeflow tool and links out
-to each one. The Flow page itself is in `../flowlandingpage/`
+The site at <https://freeflow.im>. Its home page is the FreeFlow Welcome page
+(`public/index.html`, plain static HTML), with Log in and Set up your workspace
+going to <https://app.freeflow.im>. `/tools` lists every Freeflow tool and links
+out to each one. The Flow page itself is in `../flowlandingpage/`
 (<https://flow.freeflow.im>).
 
 ## Run it
@@ -21,7 +23,8 @@ Other scripts: `pnpm build` (static export to `out/`), `pnpm typecheck`.
 | What | Where |
 |---|---|
 | The tools, their copy and links | `site.config.ts` |
-| Hero, section headings, "How we build" | `app/page.tsx` |
+| The home page (Welcome page) | `public/index.html` |
+| Tools page: hero, section headings, "How we build" | `app/tools/page.tsx` |
 | Tool card layout | `components/tool-card.tsx` |
 | Old paths sent to flow.freeflow.im | `public/_redirects` |
 

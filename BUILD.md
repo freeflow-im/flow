@@ -343,7 +343,7 @@ built as a fully static export (`out/`) and served by Cloudflare Pages:
 
 | Folder | Domain | Pages project | Workflow |
 |---|---|---|---|
-| `freeflowhome/` | `freeflow.im` (canonical apex; `www` redirects) — lists every Freeflow tool | `freeflow-home` | [`deploy-home.yml`](.github/workflows/deploy-home.yml) |
+| `freeflowhome/` | `freeflow.im` (canonical apex; `www` redirects) — the FreeFlow Welcome page, and every Freeflow tool at `/tools` | `freeflow-home` | [`deploy-home.yml`](.github/workflows/deploy-home.yml) |
 | `flowlandingpage/` | `flow.freeflow.im` — the Flow page, with Log in / Sign up | `freeflow-landing` | [`deploy-landing.yml`](.github/workflows/deploy-landing.yml) |
 
 ```sh
