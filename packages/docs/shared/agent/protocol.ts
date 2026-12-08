@@ -159,6 +159,7 @@ export const BROWSER_TOOLS: ReadonlySet<string> = new Set([
   'browser_close',
   'browser_handoff',
   'browser_screenshot',
+  'browser_attach',
 ]);
 
 /**

@@ -161,7 +161,7 @@ The store listing and privacy answers change to say this (§6).
 
 **Opening the panel on a tab lets the agent use it** (operator request 2026-11-27, once panels became per tab). The
 panel belongs to its tab, so opening it there is a clear act by the person. From that panel, the agent may use every
-browser tool on the tab (read, click, type, scroll, navigate, screenshot, hand off) except `browser_close`: it never
+browser tool on the tab (read, click, type, attach a file, scroll, navigate, screenshot, hand off) except `browser_close`: it never
 closes the person's tab. Closing the panel takes the permission away. Until 2026-11-27 the person's tab was read only.
 
 - **Sites.** Opening the panel does not allow the tab's site. The first time the agent uses the tab (any tool, a read
@@ -188,6 +188,18 @@ tab from a FreeFlow page in a normal tab fails, and so does `browser_close` on i
 
 The server offers the `browser_*` tools only to the person's own assistant (`edge/src/assistant/browserTools.ts`). So a
 shared agent picked in the panel gets the page's text, but cannot read further or take screenshots.
+
+### 3.3.1 Attaching a file from Docs (`browser_attach`)
+
+`browser_attach { tab, ref, file_id, format? }` puts a Docs file into a page's file upload (2026-12-08, Taskboard task 82).
+The FreeFlow page that runs the turn fetches the file (`/api/files/<id>/download`, else `/export?format=`, as Mail's
+attach does) and passes its bytes, base64, to the extension with the call; they never go back to the server. The
+extension sets them on the `<input type=file>` through a `DataTransfer` and fires `input` and `change`. For a button
+or label it uses the input inside or beside it; for a "drop files here" area with no input it fires `dragenter`,
+`dragover` and `drop` carrying the file. The page reader lists file uploads, hidden ones included (sites hide the input
+behind their own button), and `browser_type` on one points to `browser_attach`. It is an acting tool: same site check
+and guard as a click. Limit 25 MB. An older extension answers "Unknown tool", which the page turns into "update the
+extension".
 
 ### 3.4 Sites the assistant may use
 

@@ -12,6 +12,7 @@ This file keeps two things:
 
 ## Parity
 
+- **Attaching a Docs file to a web page's upload field (`browser_attach`) is FreeFlow Browser only (2026-12-08, Taskboard task 82).** The browser tools run only through the Chrome extension, so macOS, iOS and the desktop app have no equivalent (deliberate).
 - **Mail autosave to Drafts and the minimizable composer are on web and desktop only (2026-12-04, Taskboard task 78).** Mail is web only; macOS and iOS have no Mail (deliberate).
 - **Agents speaking aloud plays on web and desktop only (2026-12-03, Taskboard task 76).** The player is in the suite bar; macOS and iOS do not play `speak` yet (gap to close: same part URLs with AVPlayer).
 - **Pasting images into the Mail and Calendar assistant panels is on web and desktop only (2026-11-30, Taskboard task 68).** Mail and Calendar are web only; macOS and iOS have no assistant panel there (deliberate). Images pasted in Chat reach hosted agents from every client.

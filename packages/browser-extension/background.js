@@ -23,8 +23,10 @@ const GROUP_TITLE = 'FreeFlow agent';
 const LOAD_TIMEOUT_MS = 20_000;
 const SETTLE_MS = 600;
 const MAX_READ = 20_000;
+/** The largest file browser_attach takes, as the base64 text it arrives in (25 MB of bytes). */
+const MAX_ATTACH_BASE64 = Math.ceil((25 * 1024 * 1024) / 3) * 4;
 
-const TOOLS = ['browser_open', 'browser_tabs', 'browser_read', 'browser_click', 'browser_type', 'browser_scroll', 'browser_navigate', 'browser_close', 'browser_handoff', 'browser_screenshot'];
+const TOOLS = ['browser_open', 'browser_tabs', 'browser_read', 'browser_click', 'browser_type', 'browser_scroll', 'browser_navigate', 'browser_close', 'browser_handoff', 'browser_screenshot', 'browser_attach'];
 const SHOT_MAX_WIDTH = 1280;
 const SHOT_TIMEOUT_MS = 8000;
 /** How long a question about a site waits for the person (browserBridge.ts waits longer for the call). */
@@ -207,6 +209,58 @@ async function inPage(tabId, func, args = []) {
   return result;
 }
 
+/**
+ * Puts a file into a file upload in the page: the <input type=file> itself, one inside or labelled by the element, or,
+ * for a "drop files here" area with no input, a drop of the file on it. Runs in the page (see the note below).
+ */
+function attachFile(ref, file) {
+  const find = (root) => {
+    const hit = root.querySelector(`[data-flow-ref="${CSS.escape(String(ref))}"]`);
+    if (hit) return hit;
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) {
+      const inner = find(el.shadowRoot);
+      if (inner) return inner;
+    }
+    return null;
+  };
+  const el = find(document);
+  if (!el) return { error: `There is no [${ref}] on the page now. browser_read gives fresh references.` };
+  const bin = atob(file.data);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const made = new File([bytes], file.name, { type: file.type || 'application/octet-stream', lastModified: Date.now() });
+  const isFileInput = (x) => x instanceof HTMLInputElement && x.type === 'file';
+  // The input: the element; the one a <label> names or holds; the one inside it; else the one beside it (a styled
+  // button and its hidden input usually share a parent).
+  let input = isFileInput(el) ? el : null;
+  if (!input && el.tagName === 'LABEL') input = el.control && isFileInput(el.control) ? el.control : null;
+  if (!input) input = el.querySelector('input[type=file]');
+  if (!input) {
+    for (let up = el.parentElement, n = 0; up && n < 3 && !input; up = up.parentElement, n++) {
+      const found = up.querySelectorAll('input[type=file]');
+      if (found.length === 1) input = found[0];
+    }
+  }
+  el.scrollIntoView({ block: 'center' });
+  if (input) {
+    if (input.disabled) return { error: 'That file upload is turned off on the page.' };
+    const dt = new DataTransfer();
+    if (input.multiple) for (const f of input.files ?? []) dt.items.add(f);
+    dt.items.add(made);
+    input.files = dt.files;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return { ok: true, how: 'input', files: [...input.files].map((f) => f.name) };
+  }
+  // No input: drop the file on the element, as dragging it there from the computer does.
+  const dt = new DataTransfer();
+  dt.items.add(made);
+  const r = el.getBoundingClientRect();
+  const at = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+  for (const type of ['dragenter', 'dragover', 'drop']) el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: dt, ...at }));
+  return { ok: true, how: 'drop', files: [made.name] };
+}
+
 // --- Functions that run in the page. Each is sent on its own, so they share nothing: helpers are repeated inside. ---
 
 /** The page as text: headings, text, and every visible link, button and field with its reference number. */
@@ -241,6 +295,11 @@ function readPage(offset, max) {
       if (type === 'checkbox' || type === 'radio') return `${type} ${quote(fieldLabel(el))}${el.checked ? ' (checked)' : ''}`;
       if (['submit', 'button', 'reset', 'image'].includes(type)) return `button ${quote(el.value || name(el))}`;
       if (type === 'password') return `password field ${quote(fieldLabel(el))} (hand this page to the user)`;
+      if (type === 'file') {
+        const has = [...(el.files ?? [])].map((f) => f.name).join(', ');
+        const accept = el.accept ? ` accepts ${el.accept}` : '';
+        return `file upload ${quote(fieldLabel(el) || el.title || el.getAttribute("aria-label") || "")}${accept}${el.multiple ? ' (several files)' : ''}${has ? ` = ${quote(has)}` : ' (empty)'}: browser_attach`;
+      }
       return `field (${type}) ${quote(fieldLabel(el))} = ${quote(el.value)}`;
     }
     if (el.isContentEditable) return `editable text ${quote(fieldLabel(el) || el.innerText)}`;
@@ -265,7 +324,14 @@ function readPage(offset, max) {
       // An element with `display: contents` draws no box of its own (its children are drawn in its place), so
       // checkVisibility calls it hidden; LinkedIn wraps its whole profile in one. Read through it.
       const display = getComputedStyle(child).display;
-      if (display !== 'contents' && child.checkVisibility && !child.checkVisibility({ checkVisibilityCSS: true })) continue;
+      if (display !== 'contents' && child.checkVisibility && !child.checkVisibility({ checkVisibilityCSS: true })) {
+        // Sites hide their file input behind a styled button: list it anyway, as browser_attach can still fill it.
+        if (child.matches('input[type=file]')) {
+          flush();
+          lines.push(`[${ref(child)}] ${describe(child)} (hidden behind the page's own button)`);
+        }
+        continue;
+      }
       if (child.matches(INTERACTIVE)) {
         flush();
         lines.push(`[${ref(child)}] ${describe(child)}`);
@@ -324,6 +390,7 @@ function findAndType(ref, text, submit) {
   const el = find(document);
   if (!el) return { error: `There is no [${ref}] on the page now. browser_read gives fresh references.` };
   if (el.tagName === 'INPUT' && el.type === 'password') return { error: 'That is a password field: never type passwords. Hand the page to the user with browser_handoff.' };
+  if (el.tagName === 'INPUT' && el.type === 'file') return { error: 'That is a file upload: use browser_attach with a file from Docs.' };
   el.scrollIntoView({ block: 'center' });
   el.focus?.({ preventScroll: true });
   if (el.tagName === 'SELECT') {
@@ -630,6 +697,21 @@ async function run(name, input, sender) {
         if (input.submit) await settled(tab.id);
         await requireLanded(tab.id, name, { loaded: true, before: tab.url });
         return `Typed into [${input.ref}]${input.submit ? ' and submitted' : ''}.\n${await readTab(tab.id)}`;
+      });
+    }
+    case 'browser_attach': {
+      const tab = await agentTab(input.tab, { acting: true, sender });
+      const file = input.file;
+      // The page that passes the call adds the file's bytes (from Docs) as `file`; the assistant names it by id.
+      if (!file || typeof file.data !== 'string' || !file.name) throw new ToolError('The file did not come with the call. Try again.');
+      if (file.data.length > MAX_ATTACH_BASE64) throw new ToolError('That file is too large to attach here (the limit is 25 MB).');
+      return actIn(tab.id, async () => {
+        await requireLanded(tab.id, name);
+        const done = await inPage(tab.id, attachFile, [String(input.ref), { name: String(file.name), type: String(file.type ?? ''), data: file.data }]);
+        await sleep(SETTLE_MS);
+        await requireLanded(tab.id, name, { loaded: true, before: tab.url });
+        const what = done.how === 'drop' ? `Dropped "${file.name}" on [${input.ref}]` : `Attached "${file.name}" to [${input.ref}] (it now holds: ${done.files.join(', ')})`;
+        return `${what}. Check the page below to see that the site took it; nothing is sent until the form is submitted.\n${await readTab(tab.id)}`;
       });
     }
     case 'browser_scroll': {
