@@ -6,8 +6,8 @@ import { links } from "@/site.config";
 import { Github, Logo } from "@/components/icons";
 
 const nav = [
-  { label: "Tools", href: "/#tools" },
-  { label: "Open source", href: "/#open-source" },
+  { label: "Tools", href: "/tools#tools" },
+  { label: "Open source", href: "/tools#open-source" },
 ];
 
 /** One short row: few enough links that it never needs a mobile menu. */

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { agentTools, links, products } from "@/site.config";
 import { Button, Container, Eyebrow, Section, SectionHeading } from "@/components/ui";
 import { ArrowDown, Github } from "@/components/icons";
@@ -19,7 +20,10 @@ const principles = [
   },
 ];
 
-export default function Home() {
+// freeflow.im itself is the FreeFlow Welcome page (public/index.html); this list of every tool lives here.
+export const metadata: Metadata = { title: "Tools" };
+
+export default function Tools() {
   return (
     <>
       {/* Hero */}

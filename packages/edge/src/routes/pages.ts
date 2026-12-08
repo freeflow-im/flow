@@ -49,13 +49,11 @@ const moved = (to: (pathname: string) => string) => (c: C) => {
   return c.redirect(`${to(url.pathname)}${url.search}`, 301);
 };
 // The root is Chat's page, at /chat since 2026-11-10 (its query kept: a sign-in link from an email, `?next=`, a handoff).
-// A signed-out visitor with no query sees the Welcome page instead (docs/specs/onboarding.md §1), Home's static file.
+// A signed-out visitor with no query goes to the sign-in page: the Welcome page is freeflow.im's home page now
+// (freeflowhome/public/index.html, decision_log 2026-12-07).
 pageRoutes.get('/', async (c) => {
   const url = new URL(c.req.url);
-  if (!url.search && !(await signedIn(c))) {
-    const welcome = await c.env.ASSETS.fetch(new URL('/home/welcome.html', c.req.url));
-    if (welcome.ok) return new Response(welcome.body, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' } });
-  }
+  if (!url.search && !(await signedIn(c))) return c.redirect('/login');
   // An emailed sign-up, sign-in, reset or setup link, or a sign-in on its way back somewhere (`next`): the sign-in page.
   const auth = ['signup', 'signin', 'reset', 'setup', 'next', 'register'].some((k) => url.searchParams.has(k));
   return c.redirect(`${auth ? '/login' : '/chat'}${url.search}`);

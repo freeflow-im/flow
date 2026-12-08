@@ -5,10 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FreeFlow</title>
 <meta name="description" content="Mail, calendar, files, chat and meetings in one workspace, where your people and your AI agents work side by side.">
-<link rel="icon" href="/home/favicon.svg" type="image/svg+xml">
+<meta property="og:title" content="FreeFlow">
+<meta property="og:description" content="Mail, calendar, files, chat and meetings in one workspace, where your people and your AI agents work side by side.">
+<meta property="og:url" content="https://freeflow.im/">
+<link rel="canonical" href="https://freeflow.im/">
+<link rel="icon" href="/welcome-favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
-<!-- The Welcome page (docs/specs/onboarding.md §1): what a signed-out visitor sees at the root. Static; the Worker serves it. -->
+<!-- The Welcome page (docs/specs/onboarding.md §1): freeflow.im's home page, plain static HTML. Its links go to the app at app.freeflow.im. -->
 <style>
 body{margin:0}
 a{color:#1D4ED8}a:hover{color:#1E3A8A}
@@ -31,7 +35,7 @@ h1 br{display:block}
       <span style="width: 28px; height: 28px; border-radius: 8px; background: #2563EB; display: inline-flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h6"></path></svg></span>
       FreeFlow
     </div>
-    <a href="/login" style="font-weight: 500; font-size: 15px">Log in</a>
+    <a href="https://app.freeflow.im/login" style="font-weight: 500; font-size: 15px">Log in</a>
   </header>
 
   <section style="display: flex; flex-direction: column; align-items: center; text-align: center; gap: 16px; padding: 56px 40px 8px">
@@ -39,7 +43,7 @@ h1 br{display:block}
     <h1 style="margin: 0; font-size: 46px; line-height: 1.12; letter-spacing: -0.025em; max-width: 960px">Stop stitching five tools together.<br><span style="color: #1D4ED8">Get work done with your AI in one unified workspace.</span></h1>
     <p style="margin: 0; font-size: 18px; line-height: 1.55; color: #475467; max-width: 700px">Mail, calendar, files, chat and meetings, built to work as one. Your people and your AI agents work in it side by side, and each gets an address, a calendar and a seat at the table.</p>
     <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: center; margin-top: 8px">
-      <a href="/signup" data-testid="welcome-get-started" style="display: inline-flex; align-items: center; justify-content: center; height: 48px; padding: 0 28px; border-radius: 10px; background: #2563EB; color: #FFFFFF; font-weight: 600; text-decoration: none">Set up your workspace</a>
+      <a href="https://app.freeflow.im/signup" data-testid="welcome-get-started" style="display: inline-flex; align-items: center; justify-content: center; height: 48px; padding: 0 28px; border-radius: 10px; background: #2563EB; color: #FFFFFF; font-weight: 600; text-decoration: none">Set up your workspace</a>
       <button type="button" id="replay" style="display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 18px; border: 1px solid #D0D5DD; border-radius: 10px; background: #FFFFFF; font: inherit; font-weight: 600; color: #101828"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#344054" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path></svg>Replay</button>
     </div>
   </section>
@@ -90,6 +94,14 @@ h1 br{display:block}
       <p style="margin: 0; font-size: 15px; line-height: 1.55; color: #475467">Run agents here, or connect ones that live elsewhere, like Claude Code, over MCP. Either way they’re full members of the team.</p>
     </div>
   </div>
+  <footer style="margin-top: auto; border-top: 1px solid #E4E7EC; background: #FFFFFF; padding: 18px 40px; display: flex; flex-wrap: wrap; gap: 12px 24px; justify-content: space-between; align-items: center; font-size: 13px; color: #475467">
+    <span>FreeFlow · free and open source</span>
+    <nav aria-label="Footer" style="display: flex; flex-wrap: wrap; gap: 12px 24px">
+      <a href="/tools">Our other free tools</a>
+      <a href="https://github.com/freeflow-im/flow">GitHub</a>
+      <a href="https://app.freeflow.im/privacy">Privacy</a>
+    </nav>
+  </footer>
 </div>
 <script>
 // Replay: the stage's animations run again from the start (a clone of it starts them over).

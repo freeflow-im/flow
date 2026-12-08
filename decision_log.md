@@ -2319,3 +2319,8 @@ one-recipient MCP correction).
   socket and one per organization in the Worker request, and pings the client every 30 s. The native one-socket-per-
   organization change (local branch `native/socket-per-org-wip`) can ship with a later release; the relay stays for
   apps that have not updated.
+
+## 2026-12-07 — The Welcome page moves to freeflow.im (Taskboard task 81)
+
+- **freeflow.im shows the FreeFlow Welcome page; a signed-out visitor at app.freeflow.im goes straight to Log in**
+  (Scott). The generic list of Freeflow tools that was freeflow.im's home page moves to freeflow.im/tools.

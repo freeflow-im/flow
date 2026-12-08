@@ -141,23 +141,19 @@ describe('the pages, from the manifests', () => {
     expect(old.headers.get('location')).toBe('/docs/p/tok?a=b');
   });
 
-  it('sends the root to Chat at /chat, and a sign-in link or ?next= to /login, with its query', async () => {
-    for (const [from, to] of [['/', '/chat'], ['/?open=channel%3Ax', '/chat?open=channel%3Ax'], ['/?next=%2Fdocs', '/login?next=%2Fdocs'], ['/?signin=tok&x=1', '/login?signin=tok&x=1']]) {
+  it('sends a query at the root to Chat at /chat, and a sign-in link or ?next= to /login, with its query', async () => {
+    for (const [from, to] of [['/?open=channel%3Ax', '/chat?open=channel%3Ax'], ['/?next=%2Fdocs', '/login?next=%2Fdocs'], ['/?signin=tok&x=1', '/login?signin=tok&x=1']]) {
       const res = await get(from!);
       expect(res.status, from).toBe(302);
       expect(res.headers.get('location'), from).toBe(to);
     }
   });
 
-  it('shows a signed-out visitor the Welcome page at the root, and sends any query on to Chat', async () => {
-    const withWelcome = { ...env, ASSETS: { fetch: async (req: Request | URL) => {
-      const name = new URL(req instanceof URL ? req : req.url).pathname;
-      return name === '/home/welcome.html' ? new Response('welcome') : env.ASSETS.fetch(req as Request);
-    } } as unknown as Fetcher };
-    const root = await pageRoutes.request('https://app.example/', {}, withWelcome as never);
-    expect(root.status).toBe(200);
-    expect(await root.text()).toBe('welcome');
-    const next = await pageRoutes.request('https://app.example/?next=%2Fdocs', {}, withWelcome as never);
+  it('sends a signed-out visitor at the root to /login (the Welcome page is freeflow.im now), and a query on as before', async () => {
+    const root = await pageRoutes.request('https://app.example/', {}, env as never);
+    expect(root.status).toBe(302);
+    expect(root.headers.get('location')).toBe('/login');
+    const next = await pageRoutes.request('https://app.example/?next=%2Fdocs', {}, env as never);
     expect(next.headers.get('location')).toBe('/login?next=%2Fdocs');
   });
 
