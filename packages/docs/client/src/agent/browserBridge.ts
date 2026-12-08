@@ -109,16 +109,66 @@ export const isWebTool = (name: string): boolean => BROWSER_TOOLS.has(name);
  * `attach`, which answers false when this step already carries as many pictures as a request may.
  */
 export async function runWebTool(call: ClientToolCall, attach?: (image: AgentImage) => boolean): Promise<string> {
+  // browser_attach names a Docs file; its bytes go to the extension with the call (only there: not back to the server).
+  const input = call.name === 'browser_attach' ? { ...call.input, file: await docsFileForUpload(call.input as { file_id?: unknown; format?: unknown }) } : call.input;
   // A page load can take a while (the extension waits up to 20 s), a click then reads the page, and a new site may wait
   // up to 2 minutes for the person to allow it (browser-extension.md §3.4).
-  const answer = await send({ type: 'call', name: call.name, input: call.input }, 200_000);
+  const answer = await send({ type: 'call', name: call.name, input }, 200_000);
   if (!answer) {
     present = false;
     throw new WebToolError('The FreeFlow browser extension did not answer: it may have been removed or turned off. Tell the user.');
   }
-  if (!answer.ok) throw new WebToolError(answer.error ?? 'The browser tool failed.');
+  if (!answer.ok) {
+    if (answer.error === `Unknown tool ${call.name}.`) throw new WebToolError('This version of FreeFlow Browser cannot do that yet. Ask the user to update the extension, or to do this step themselves.');
+    throw new WebToolError(answer.error ?? 'The browser tool failed.');
+  }
   const content = answer.content ?? '';
   if (!answer.image) return content;
   if (attach?.({ mediaType: answer.image.mediaType, data: answer.image.data })) return content;
   throw new WebToolError('The screenshot was taken but could not be attached: this step already has as many pictures as it may. Take it again in your next step.');
+}
+
+/** The largest file browser_attach sends to the extension. */
+export const MAX_ATTACH_BYTES = 25 * 1024 * 1024;
+
+/** The file name a download names in its Content-Disposition, or null. */
+function dispositionName(header: string | null): string | null {
+  if (!header) return null;
+  const star = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header);
+  if (star) {
+    try {
+      return decodeURIComponent(star[1]!.trim());
+    } catch {
+      // Fall back to the plain name.
+    }
+  }
+  return /filename\s*=\s*"([^"]*)"/i.exec(header)?.[1] ?? null;
+}
+
+async function base64Of(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/**
+ * A Docs file as browser_attach sends it: an uploaded file as it is stored, else the document made into a file (`format`,
+ * or its usual one). Stored files and documents share one id shape, so the stored file is asked for first.
+ */
+export async function docsFileForUpload(input: { file_id?: unknown; format?: unknown }): Promise<{ name: string; type: string; data: string }> {
+  const id = typeof input.file_id === 'string' ? input.file_id : '';
+  if (!id) throw new WebToolError('Name the Docs file to attach (file_id).');
+  const format = typeof input.format === 'string' ? input.format : '';
+  const at = `/api/files/${encodeURIComponent(id)}`;
+  let res = format ? null : await fetch(`${at}/download`, { credentials: 'same-origin' });
+  if (!res || res.status === 404) res = await fetch(`${at}/export${format ? `?format=${encodeURIComponent(format)}` : ''}`, { credentials: 'same-origin' });
+  if (!res.ok) {
+    const said = ((await res.json().catch(() => null)) as { error?: string } | null)?.error;
+    throw new WebToolError(res.status === 404 ? `There is no file ${id} in Docs that the user can open.` : (said ?? `The file could not be fetched from Docs (${res.status}).`));
+  }
+  const blob = await res.blob();
+  if (blob.size > MAX_ATTACH_BYTES) throw new WebToolError('That file is too large to attach (the limit is 25 MB). Ask the user to attach it themselves.');
+  const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim() || blob.type || 'application/octet-stream';
+  return { name: dispositionName(res.headers.get('content-disposition')) ?? id, type, data: await base64Of(blob) };
 }
