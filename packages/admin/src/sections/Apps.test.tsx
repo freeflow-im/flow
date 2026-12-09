@@ -4,7 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { InstalledAppDTO, UserAppManifest, WorkspaceDTO } from '@flow/shared';
+import type { AccountDTO, InstalledAppDTO, UserAppManifest, WorkspaceDTO } from '@flow/shared';
 import { Apps, grantsOf } from './Apps';
 
 const org = { id: 'o1', slug: 'acme', name: 'Acme', role: 'owner' } as WorkspaceDTO;
@@ -127,5 +127,13 @@ describe('Apps', () => {
 
   it('reads the grants back for the editor', () => {
     expect(grantsOf(installed)).toEqual({ members: true, accounts: ['acct-bot'] });
+  });
+
+  it('leaves out an account removed since it was granted, so an update is not refused for it', () => {
+    const app = { ...installed, grants: { 'taskboard:read': ['members', 'acct-bot', 'acct-gone'], 'taskboard:write': ['members', 'acct-bot', 'acct-gone'] } };
+    const active = [{ id: 'acct-ann' }, { id: 'acct-bot' }] as AccountDTO[];
+    expect(grantsOf(app, active)).toEqual({ members: true, accounts: ['acct-bot'] });
+    // Before the accounts load, nothing is dropped.
+    expect(grantsOf(app, [])).toEqual({ members: true, accounts: ['acct-bot', 'acct-gone'] });
   });
 });

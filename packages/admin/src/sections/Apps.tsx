@@ -14,10 +14,17 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** The accounts an app's scopes can be given to by name: people and shared agents, not guests or personal agents. */
 const grantable = (accounts: AccountDTO[]) => accounts.filter((a) => a.state !== 'removed' && a.kind === 'native');
 
-/** The grants an installed app has now, as the editor shows them. */
-export function grantsOf(app: InstalledAppDTO): AppGrants {
+/**
+ * The grants an installed app has now, as the editor shows them. With the organization's grantable accounts, an account
+ * no longer among them (removed since it was granted) is left out: the editor cannot show it, and sending it back would
+ * have the server refuse the whole change. An empty list means the accounts are not loaded yet (an organization always
+ * has its admin), so nothing is left out then.
+ */
+export function grantsOf(app: InstalledAppDTO, accounts: AccountDTO[] = []): AppGrants {
   const all = Object.values(app.grants ?? {}).flat();
-  return { members: all.includes('members'), accounts: [...new Set(all.filter((g) => g !== 'members'))] };
+  const active = new Set(accounts.map((a) => a.id));
+  const granted = [...new Set(all.filter((g) => g !== 'members'))];
+  return { members: all.includes('members'), accounts: active.size ? granted.filter((id) => active.has(id)) : granted };
 }
 
 export function Apps({ org, admin }: { org: WorkspaceDTO; admin: boolean }) {
@@ -58,7 +65,7 @@ function Uploads({ org, installed, accounts, onChanged }: { org: WorkspaceDTO; i
   if (!pending.length) return null;
   const choose = (u: AppUploadDTO) => {
     const current = installed.find((a) => a.name === u.name);
-    setGrants(current ? grantsOf(current) : { members: true, accounts: [] });
+    setGrants(current ? grantsOf(current, accounts) : { members: true, accounts: [] });
     setError(null);
     setOpen(u);
   };
@@ -332,8 +339,8 @@ function InstalledApp({ org, app, admin, accounts, onChanged }: { org: Workspace
       <Asks manifest={{ scopes: app.scopes, tools: app.tools.map((t) => ({ ...t, input: { type: 'object' } })), events: app.events }} />
       {admin && (
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => setEditing(grantsOf(app))} testid={`edit-grants-${app.name}`}>Who has it</Button>
-          {!app.hosted && <Button onClick={run(() => appsApi.update(org.id, app.name, grantsOf(app)))} testid={`update-${app.name}`}>Update from manifest</Button>}
+          <Button onClick={() => setEditing(grantsOf(app, accounts))} testid={`edit-grants-${app.name}`}>Who has it</Button>
+          {!app.hosted && <Button onClick={run(() => appsApi.update(org.id, app.name, grantsOf(app, accounts)))} testid={`update-${app.name}`}>Update from manifest</Button>}
           {app.hosted && app.restorePoint && (confirm === 'back' ? (
             <Confirm question={`Go back to version ${app.restorePoint.fromVersion} and its data from ${new Date(app.restorePoint.at).toLocaleString()}? What was written since is lost: export it first.`} onYes={run(() => appsApi.goBack(org.id, app.name), () => setConfirm(null))} onNo={() => setConfirm(null)} testid={`back-${app.name}`} />
           ) : (
