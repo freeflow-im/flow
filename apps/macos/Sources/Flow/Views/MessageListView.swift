@@ -816,6 +816,11 @@ struct MessageRow: View, @preconcurrency Equatable {
                         )
                     }
 
+                    // Docs files the message links to, as cards (the server makes no link preview for them).
+                    ForEach(DocsLink.links(in: message.body, origin: context.engine.serverOrigin), id: \.self) { link in
+                        DocsCardView(link: link, channelId: message.channelId, engine: context.engine)
+                    }
+
                     if message.failed {
                         sendFailedFooter
                     }
