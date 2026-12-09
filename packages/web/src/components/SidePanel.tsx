@@ -16,7 +16,6 @@ import { useArtifacts } from '../hooks';
 import ThreadPanel from './ThreadPanel';
 import ArtifactBody from './ArtifactView';
 import FilesPanel from './FilesPanel';
-import DocsPanelFrame from './DocsPanelFrame';
 
 const WIDTH_KEY = 'flow.sidePanelWidth';
 const DEFAULT_WIDTH = 480;
@@ -36,7 +35,7 @@ export default function SidePanel() {
   // Tabs = the open thread (if any) + every artifact pinned in the active
   // channel, so you can switch to any of them.
   const channelArtifacts = (artifacts.data ?? []).filter((a) => a.channelId === sel.channelId);
-  const threadActive = !sel.artifactId && !sel.filesOpen && !sel.docsOpen && !!sel.threadRootId;
+  const threadActive = !sel.artifactId && !sel.filesOpen && !!sel.threadRootId;
 
   // Keep-alive slot (#513): the one link-artifact frame we hold mounted across
   // tab switches. Updated during render rather than in an effect on purpose —
@@ -54,7 +53,7 @@ export default function SidePanel() {
   const keptArtifact = nextAlive
     ? (channelArtifacts.find((a) => a.id === nextAlive.artifactId) ?? null)
     : null;
-  const keptActive = !!keptArtifact && !sel.filesOpen && !sel.docsOpen && sel.artifactId === keptArtifact.id;
+  const keptActive = !!keptArtifact && !sel.filesOpen && sel.artifactId === keptArtifact.id;
 
   return (
     <aside
@@ -111,23 +110,13 @@ export default function SidePanel() {
               onClose={() => sel.openFiles(false)}
             />
           )}
-          {sel.docsOpen && (
-            <PanelTab
-              testid="side-tab-docs"
-              icon="📄"
-              label="Docs"
-              active={sel.docsOpen}
-              onClick={() => sel.openDocs(true)}
-              onClose={() => sel.openDocs(false)}
-            />
-          )}
           {channelArtifacts.map((a) => (
             <PanelTab
               key={a.id}
               testid={`side-tab-artifact-${a.name}`}
               icon={artifactGlyph(a)}
               label={a.name}
-              active={!sel.filesOpen && !sel.docsOpen && sel.artifactId === a.id}
+              active={!sel.filesOpen && sel.artifactId === a.id}
               onClick={() => sel.selectArtifact(a.id)}
             />
           ))}
@@ -142,9 +131,7 @@ export default function SidePanel() {
         </button>
       </div>
 
-      {sel.docsOpen ? (
-        <DocsPanelFrame />
-      ) : sel.filesOpen && sel.channelId ? (
+      {sel.filesOpen && sel.channelId ? (
         <FilesPanel key={sel.channelId} channelId={sel.channelId} />
       ) : sel.artifactId ? (
         // The kept-alive artifact renders in the slot below instead, so that it

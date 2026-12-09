@@ -57,7 +57,7 @@ describe('SidePanel', () => {
   });
 
   it('draws nothing for a host with no panels', () => {
-    render(<SidePanel host="chat" panels={sidePanelsOf('chat')} />);
+    render(<SidePanel host="calendar" panels={sidePanelsOf('calendar')} />);
     expect(screen.queryByTestId('side-panel')).toBeNull();
   });
 

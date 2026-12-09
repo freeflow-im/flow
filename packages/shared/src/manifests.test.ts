@@ -78,6 +78,7 @@ describe('APP_MANIFESTS', () => {
       }
     }
     expect(sidePanelsOf('mail').map((p) => p.app)).toEqual(['calendar', 'docs']);
-    expect(sidePanelsOf('chat')).toEqual([]);
+    expect(sidePanelsOf('chat').map((p) => p.app)).toEqual(['calendar', 'docs']);
+    expect(sidePanelsOf('calendar')).toEqual([]);
   });
 });
