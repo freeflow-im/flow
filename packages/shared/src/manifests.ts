@@ -108,6 +108,8 @@ export const APP_MANIFESTS: AppManifest[] = [
       { path: '/docs', html: 'docs.html', signIn: true },
       { path: '/docs/p/*', html: 'docs.html', headers: PUBLIC },
       { path: '/docs/preview/*', html: 'docs.html', headers: FRAMED },
+      // One file's thumbnail, framed in Chat's card of a Docs link (client/thumb.html).
+      { path: '/docs/thumb/*', html: 'docs-thumb.html', file: 'thumb.html', headers: FRAMED },
       { path: '/docs/*', html: 'docs.html', passFiles: true },
     ],
     events: ['docs.file.changed'],

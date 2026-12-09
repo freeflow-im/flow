@@ -83,7 +83,7 @@ function Hosted({ children }: { children: ReactNode }) {
 /** The pages, with the assistant floating over them, or docked on the right once anchored (agent/AgentPanel.tsx). */
 function AppShell() {
   const { user, local, suite } = useAuth();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   useHistoryKeys(!!local && !PREVIEW);
   useDesktopBridge(!!local && !!user && !PREVIEW);
   useRecentOpens(!!user && !PREVIEW);
@@ -92,7 +92,10 @@ function AppShell() {
   // A preview (/preview/<id>) sits in a frame in Mail's attachment overlay: the file only, no bar, folders or assistant.
   // The side panel's page (/panel) sits in a frame in another app (docs/specs/side-panel.md): the same, files only.
   // So does the global scratchpad (/scratchpad), in the suite bar's popup.
-  const framed = !!matchPath('/preview/:id', pathname) || !!matchPath('/panel', pathname) || !!matchPath('/scratchpad', pathname);
+  // A file's own page with ?embed=1 sits in a frame in Chat's viewer (a Docs link opened in a conversation): the file,
+  // still editable, with no bar, folders or assistant.
+  const embedded = new URLSearchParams(search).has('embed');
+  const framed = embedded || !!matchPath('/preview/:id', pathname) || !!matchPath('/panel', pathname) || !!matchPath('/scratchpad', pathname);
   const bar = !!suite && !!user && !PREVIEW && !framed && !matchPath('/p/:token', pathname);
   const shell = (
     <div className="app-shell">

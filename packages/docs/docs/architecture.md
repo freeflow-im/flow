@@ -415,7 +415,11 @@ How each part of MCP Docs works, area by area: what CLAUDE.md points to. Read th
   scrolls near the view, and then through `thumbQueue.ts`: at most three loads at once, the newest first, a card that
   goes away dropped. The queue keeps forty loads at once from leaving the small preview requests waiting behind PDFs and
   videos in the browser's six connections to the folder's server (the desktop app's event streams no longer use them:
-  `liveEvents.ts`).
+  `liveEvents.ts`). A spreadsheet's preview shows its cells' values (`displayGrid`), not their formulas.
+- One file's thumbnail on a page of its own, `/docs/thumb/<id>?kind=&title=` (`client/thumb.html`, `src/thumb/`, a
+  second entry of the Vite build, so it loads only what `FileThumb` needs): Chat frames it in its card of a Docs link.
+  Chat's viewer frames a file's own page with `?embed=1`, which, like `/preview` and `/panel`, has no suite bar,
+  folders or assistant (`main.tsx`'s `framed`).
 - Recents, a tab beside the folder's name on the home page (`/?recents=1`, `FileLibrary`'s `otherList`): the last
   20 files the user opened, in any folder. Each page that shows a file reports it (`useRecentOpens`,
   `POST /api/recents`) to `RecentOpens` (`server/recents.ts`), which names it by kind and id on the web and by

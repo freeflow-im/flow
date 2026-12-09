@@ -5,13 +5,22 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CardPreview } from '@flow/shared';
 import { useBoundApi } from '../lib/useBoundApi';
+import { canViewDocsHere } from './DocsViewer';
+
+/** Docs' own thumbnail of a file (its thumbnail view's picture, docs client/thumb.html), for a frame on the card. */
+export function thumbAddress(refString: string, fileKind: string | undefined, title: string): string | null {
+  const [, app, kind, id] = refString.split('/');
+  if (app !== 'docs' || (kind !== 'sheet' && kind !== 'file') || !id) return null;
+  const q = new URLSearchParams({ kind: kind === 'file' ? 'file' : (fileKind ?? 'doc'), title });
+  return `/docs/thumb/${encodeURIComponent(id)}?${q}`;
+}
 
 /** Previews already asked for, by origin, organization and reference. */
 const known = new Map<string, Promise<CardPreview>>();
 
-/** The width and height of the picture, in CSS pixels (a 16:10 box). */
-export const CARD_PICTURE_W = 144;
-export const CARD_PICTURE_H = 90;
+/** The width and height of the picture, in CSS pixels (4:3, as Docs' thumbnails). */
+export const CARD_PICTURE_W = 160;
+export const CARD_PICTURE_H = 120;
 
 function useNear<T extends Element>(): [React.RefObject<T | null>, boolean] {
   const ref = useRef<T>(null);
@@ -27,15 +36,18 @@ function useNear<T extends Element>(): [React.RefObject<T | null>, boolean] {
   return [ref, near];
 }
 
-export default function DocCardPreview({ refString, organizationId, icon }: { refString: string; organizationId: string; icon: string }) {
+export default function DocCardPreview({ refString, organizationId, icon, fileKind, title }: { refString: string; organizationId: string; icon: string; fileKind?: string; title: string }) {
   const { api, blobUrl, serverOrigin } = useBoundApi();
   const [box, near] = useNear<HTMLDivElement>();
+  // Where the suite serves this page, the card shows Docs' own thumbnail (a PDF's first page, the slide as drawn); a
+  // page that cannot frame Docs signed in (the desktop app) draws the plain preview below.
+  const thumb = canViewDocsHere(serverOrigin) ? thumbAddress(refString, fileKind, title) : null;
   const [card, setCard] = useState<CardPreview | null>(null);
   const [image, setImage] = useState<string | null>(null);
   const query = `workspace=${encodeURIComponent(organizationId)}&ref=${encodeURIComponent(refString)}`;
 
   useEffect(() => {
-    if (!near) return;
+    if (!near || thumb) return;
     let alive = true;
     const key = `${serverOrigin}|${refString}`;
     let asked = known.get(key);
@@ -46,7 +58,7 @@ export default function DocCardPreview({ refString, organizationId, icon }: { re
     }
     asked.then((c) => alive && setCard(c), () => alive && setCard({ kind: 'none' }));
     return () => { alive = false; };
-  }, [near, api, serverOrigin, refString, query]);
+  }, [near, thumb, api, serverOrigin, refString, query]);
 
   useEffect(() => {
     if (card?.kind !== 'image') return;
@@ -57,6 +69,14 @@ export default function DocCardPreview({ refString, organizationId, icon }: { re
 
   const frame = 'relative shrink-0 overflow-hidden rounded-md border border-hairline bg-white';
   const size = { width: CARD_PICTURE_W, height: CARD_PICTURE_H };
+  if (thumb) {
+    return (
+      <div ref={box} data-testid="reference-preview" data-kind="thumb" aria-hidden className={frame} style={size}>
+        {/* The card's button takes the click: the frame is only a picture. */}
+        {near ? <iframe title="" tabIndex={-1} src={thumb} loading="lazy" className="pointer-events-none h-full w-full border-0" /> : <div className="h-full w-full animate-pulse bg-daypill/60" />}
+      </div>
+    );
+  }
   let body: React.ReactNode;
   if (!card || (card.kind === 'image' && !image)) body = <div className="h-full w-full animate-pulse bg-daypill/60" />;
   else if (card.kind === 'text') body = <p className="m-0 h-full overflow-hidden px-2 py-1.5 text-left text-[7.5px] leading-[1.35] whitespace-pre-line text-ink-soft">{card.text}</p>;

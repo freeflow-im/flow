@@ -10,6 +10,8 @@ import { useBoundApi } from '../lib/useBoundApi';
 import { useSelection } from '../state';
 import { SHARE_ARTIFACT_EVENT } from './ChatIntents';
 import DocCardPreview from './DocCardPreview';
+import DocsViewer, { canViewDocsHere } from './DocsViewer';
+import { useState } from 'react';
 
 const article = (word: string) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
 
@@ -17,6 +19,7 @@ export function ReferenceChip({ found, resolved }: { found: FoundReference; reso
   const sel = useSelection();
   const { api, serverOrigin } = useBoundApi();
   const channels = useChannels(sel.workspaceId);
+  const [viewing, setViewing] = useState(false);
   const r = found.reference;
   const kind = kindLabelOf(r.app, r.kind, r.fileKind);
   const navigate = (url: string) => window.location.assign(new URL(url, serverOrigin).href);
@@ -56,12 +59,14 @@ export function ReferenceChip({ found, resolved }: { found: FoundReference; reso
 
   // A Docs file is a card with a small picture of it (DocCardPreview); anything else stays a one-line chip.
   if (r.app === 'docs' && (r.kind === 'sheet' || r.kind === 'file') && r.organizationId) {
+    // It opens in Chat's viewer where the frame can be signed in (the suite serves this page); elsewhere in Docs.
+    const view = resolved.url && canViewDocsHere(serverOrigin) ? () => setViewing(true) : open;
     const button = 'shrink-0 rounded-[20px] border border-hairline bg-white px-[9px] py-[2px] text-xs font-[650] text-ink-soft hover:border-hairline2 hover:text-ink';
     return (
       <div data-testid="reference-chip" data-state="resolved" data-variant="card" data-ref={resolved.ref}
         className="mt-1.5 flex w-fit max-w-[520px] items-stretch gap-3 rounded-lg border border-hairline bg-white/60 p-2">
-        <button type="button" data-testid="reference-picture" onClick={canOpen ? open : undefined} disabled={!canOpen} aria-label={`Open ${resolved.title}`} className="cursor-pointer disabled:cursor-default">
-          <DocCardPreview refString={resolved.ref} organizationId={r.organizationId} icon={resolved.icon} />
+        <button type="button" data-testid="reference-picture" onClick={canOpen ? view : undefined} disabled={!canOpen} aria-label={`Open ${resolved.title}`} className="cursor-pointer disabled:cursor-default">
+          <DocCardPreview refString={resolved.ref} organizationId={r.organizationId} icon={resolved.icon} fileKind={resolved.fileKind ?? r.fileKind} title={resolved.title} />
         </button>
         <div className="flex min-w-0 flex-col justify-between py-0.5 pr-1">
           <div className="min-w-0">
@@ -72,10 +77,13 @@ export function ReferenceChip({ found, resolved }: { found: FoundReference; reso
             <div className="mt-0.5 truncate text-xs text-muted">{kind}{resolved.summary ? ` · ${resolved.summary}` : ''}</div>
           </div>
           <div className="mt-2 flex gap-1.5">
-            {canOpen && <button type="button" data-testid="reference-open" onClick={open} className={button}>Open</button>}
+            {canOpen && <button type="button" data-testid="reference-open" onClick={view} className={button}>Open</button>}
             {canShare && <button type="button" data-testid="reference-share" onClick={share} className={button}>Share</button>}
           </div>
         </div>
+        {viewing && resolved.url && (
+          <DocsViewer url={resolved.url} title={resolved.title} kind={kind} serverOrigin={serverOrigin} onClose={() => setViewing(false)} />
+        )}
       </div>
     );
   }
