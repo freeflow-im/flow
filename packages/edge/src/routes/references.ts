@@ -1,7 +1,7 @@
 // GET /v1/references?refs=<ref>,<ref>&workspace=<id> → { references: [{ ref, kind, app, title, url, icon, summary?, role? }
 // | { ref, denied: true }] } (docs/specs/platform.md §5.3, phase 6.4): each reference resolved for the caller, by the Org
 // object and the app objects the manifests name (src/references.ts, src/apps.ts). Chat's chips ask this, once per message list.
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { parseReference, type Reference } from '@flow/shared';
 import { describeInApp } from '../apps';
 import type { Calendar } from '../calendar/object';
@@ -134,4 +134,41 @@ referenceRoutes.post('/v1/references/share', async (c) => {
     throw new ApiError(res.status === 404 ? 404 : 403, 'refused', err.error ?? 'could not share this file');
   }
   return c.json({ ok: true });
+});
+
+/** The Docs object's answer to a GET of `path`, as the caller (a member of `org`): what a card's preview reads. */
+async function askDocs(c: Context<{ Bindings: ReferenceRouteEnv }>, org: string, path: string): Promise<Response | null> {
+  const ns = c.env.DOCS;
+  if (!ns) return null;
+  const who = await resolveCaller(c, org);
+  if (!who.user) throw new ApiError(401, 'unauthorized', 'missing bearer token');
+  if (!who.account) throw new ApiError(403, 'no_account', 'not a member of this organization');
+  const orgObject = c.env.ORG.get(c.env.ORG.idFromName(org));
+  const caller = { userId: who.user.id, email: who.user.email, token: who.token, ip: who.ip, accountId: who.account.id, channelIds: await orgObject.channelIdsOf(who.user.id) };
+  const sep = path.includes('?') ? '&' : '?';
+  return ns.get(ns.idFromName(org)).handle(new Request(`${new URL(c.req.url).origin}${path}${sep}workspace=${encodeURIComponent(org)}`), caller, org);
+}
+
+// GET /v1/references/preview?workspace=<org>&ref=<ref> → { card }: the small picture on a Docs file's card in Chat
+// (@flow/shared/addresses' CardPreview), for one who can open the file; 404 for anyone else.
+referenceRoutes.get('/v1/references/preview', async (c) => {
+  const org = c.req.query('workspace') || c.req.query('org');
+  const t = org ? docsTarget(c.req.query('ref') ?? '', org) : null;
+  if (!org || !t) throw badRequest('bad_request', 'name an organization and a Docs file: ?workspace=<id>&ref=<ref>');
+  const res = await askDocs(c, org, `/api/library/card/${encodeURIComponent(t.ref.id)}`);
+  if (!res || !res.ok) throw new ApiError(404, 'not_found', 'no such file, or you cannot open it');
+  c.header('Cache-Control', 'private, no-store');
+  return c.json(await res.json());
+});
+
+// GET /v1/references/preview/image?workspace=<org>&ref=<ref> → the bytes of a picture a card shows, for one who can open
+// it. Only pictures: any other file is refused here, so this is no way around a download.
+referenceRoutes.get('/v1/references/preview/image', async (c) => {
+  const org = c.req.query('workspace') || c.req.query('org');
+  const t = org ? docsTarget(c.req.query('ref') ?? '', org) : null;
+  if (!org || !t || t.kind !== 'file') throw badRequest('bad_request', 'name an organization and a picture in Docs: ?workspace=<id>&ref=<ref>');
+  const res = await askDocs(c, org, `/api/files/${encodeURIComponent(t.ref.id)}`);
+  const type = res?.headers.get('content-type') ?? '';
+  if (!res || !res.ok || !/^image\/(png|jpeg|gif|webp)$/.test(type)) throw new ApiError(404, 'not_found', 'no such picture, or you cannot open it');
+  return new Response(res.body, { headers: { 'content-type': type, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' } });
 });

@@ -39,12 +39,14 @@ import { Backup } from '#runtime/local/backup';
 import { r2FromEnv, S3ObjectStore, type ObjectStore } from '#runtime/local/blob';
 import { openDb, type DB } from './db.ts';
 import { uploadOf, Uploads } from './uploads.ts';
-import { EXPORT_FORMATS, ExportError, exportAll, exportFile, exportFolder, imageSource, loadFile, type ExportFormat } from './export.ts';
+import { displayGrid, EXPORT_FORMATS, ExportError, exportAll, exportFile, exportFolder, imageSource, loadFile, type ExportFormat } from './export.ts';
 import { appName, ORIGIN_MARK } from '../shared/brand.ts';
 import { openGettingStarted } from './gettingStarted.ts';
 import { isFileId } from './ids.ts';
 import { ImageStore } from './images.ts';
-import { deckPreview, docPreview, markdownPreview, sheetPreview, whiteboardPreview, type FilePreview } from '../shared/preview.ts';
+import { cardPreview, deckPreview, docPreview, markdownPreview, sheetPreview, whiteboardPreview, type FilePreview } from '../shared/preview.ts';
+/** The pictures Chat's card shows (a browser draws them all). */
+const CARD_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 import { cleanFolderName, cleanFolderPath, folderName, joinFolder, parentFolder } from '../shared/folders.ts';
 import { FolderStore, type Folders, type GrantUnder } from './folders.ts';
 import { inScope, scopeKey, scopeOf, scopeOfRow, viewerOf, type Owned, type Scope, type ScopeArg, type Viewer, type ViewerArg } from './scope.ts';
@@ -1950,6 +1952,33 @@ export async function buildApp(opts: AppOptions) {
       const { id } = req.params as { id: string };
       return isFileId(id) ? storedFiles.get(req.viewer, id) : null;
     };
+
+    // A file's picture for its card in Chat (@flow/shared/addresses' CardPreview; the suite's GET /v1/references/preview):
+    // a document's start, a sheet's cells or a slide as plain lines; a picture says only that it is one.
+    r.get('/api/library/card/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      if (!isFileId(id)) return reply.code(404).send({ error: 'File not found' });
+      if (!sheets.find(id)) {
+        const f = storedFile(req);
+        if (!f) return reply.code(404).send({ error: 'File not found' });
+        return { card: CARD_IMAGE_TYPES.includes(f.meta.type) ? { kind: 'image' } : { kind: 'none' } };
+      }
+      let loaded;
+      try {
+        loaded = await loadFile(sheets, req.viewer, id);
+      } catch {
+        return { card: { kind: 'none' } };
+      }
+      if (!loaded) return reply.code(404).send({ error: 'File not found' });
+      const d = loaded.data;
+      if (d.kind !== 'doc' && d.kind !== 'markdown' && d.kind !== 'deck' && d.kind !== 'whiteboard') {
+        // A spreadsheet's cells as they show, formulas worked out.
+        const rows = displayGrid(d.workbook, 5, 4);
+        return { card: rows ? cardPreview({ kind: 'grid', rows }) : { kind: 'none' } };
+      }
+      const preview: FilePreview = d.kind === 'doc' ? docPreview(d.doc) : d.kind === 'markdown' ? markdownPreview(d.markdown) : d.kind === 'deck' ? deckPreview(d.deck) : whiteboardPreview(d.board);
+      return { card: cardPreview(preview) };
+    });
 
     // The stored file called `name` in the request's folder, by a redirect to its own address: how a Markdown
     // preview shows a picture named by a path relative to the document (`images/chart.png`).

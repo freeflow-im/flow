@@ -126,6 +126,18 @@ describe('sharing on grants', () => {
     expect((await call('cat', 'POST', `/api/grants/sheet/${id}/readers?workspace=harbor`, { readers })).body).toEqual({ role: 'viewer', without: ['acct-bob'] });
   });
 
+  it('gives Chat a card of a file for one who can open it', async () => {
+    const id = (await call('ann', 'POST', '/api/sheets?workspace=harbor', { title: 'Card' })).body.sheet.id;
+    const got = (await call('ann', 'GET', `/api/sheets/${id}`)).body;
+    const wb = got.sheet?.workbook ?? got.workbook;
+    Object.assign(wb.tabs[0].cells, { A1: { v: 'Item' }, B1: { v: '2' }, B2: { v: '=B1*21' } });
+    expect((await call('ann', 'PUT', `/api/sheets/${id}`, { workbook: wb, base: got.sheet?.updatedAt ?? got.updatedAt })).status).toBeLessThan(300);
+    const card = (await call('ann', 'GET', `/api/library/card/${id}?workspace=harbor`)).body.card;
+    expect(card.kind).toBe('grid');
+    expect([card.rows[0][0], card.rows[1][1]]).toEqual(['Item', '42']);
+    expect((await call('bob', 'GET', `/api/library/card/${id}?workspace=harbor`)).status).toBe(404);
+  });
+
   it('makes a link anyone can open, as the older routes did, and stops it', async () => {
     const id = (await call('ann', 'POST', '/api/decks', { title: 'Talk', workspace: 'harbor' })).body.deck.id;
     const { url } = (await call('ann', 'POST', `/api/grants/sheet/${id}/link?workspace=harbor`)).body;

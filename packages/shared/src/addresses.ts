@@ -275,6 +275,19 @@ export type ResolvedReference =
   | { ref: string; app: string; kind: string; title: string; url: string; icon: string; summary?: string; role?: Role; fileKind?: string; denied?: undefined }
   | { ref: string; denied: true };
 
+/**
+ * A small picture of a Docs file for its card in Chat (GET /v1/references/preview, Docs' /api/library/card/:id): plain
+ * enough for every client to draw. `text`: how a document starts; `grid`: a spreadsheet's top-left cells; `slide`: the
+ * first slide's background, text color and lines (title first); `image`: a picture, fetched from
+ * GET /v1/references/preview/image; `none`: nothing to show but the file's icon.
+ */
+export type CardPreview =
+  | { kind: 'text'; text: string }
+  | { kind: 'grid'; rows: string[][] }
+  | { kind: 'slide'; bg: string; color: string; title: string; lines: string[] }
+  | { kind: 'image' }
+  | { kind: 'none' };
+
 /** sessionStorage: a line for Home to show once when it opens, left by the page that sent the person there (Chat after a
  * sign-in that joined them to a workspace, docs/specs/home.md). */
 export const HOME_NOTICE_KEY = 'flow.homeNotice';

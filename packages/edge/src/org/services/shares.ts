@@ -196,13 +196,16 @@ export async function sharedWith(reader: ShareReader, opts: { includeOrg?: boole
 
 /** Of the references named, those shared with the reader (the organization's included), each with the highest role it is
  * given and its row's title and kind: what GET /v1/references answers from the index (services/references.ts). */
-export async function sharesOf(reader: ShareReader, refs: string[]): Promise<Map<string, { role: Role; title: string; kind: string }>> {
-  const out = new Map<string, { role: Role; title: string; kind: string }>();
+export async function sharesOf(reader: ShareReader, refs: string[]): Promise<Map<string, { role: Role; title: string; kind: string; granter: boolean }>> {
+  const out = new Map<string, { role: Role; title: string; kind: string; granter: boolean }>();
   if (refs.length === 0) return out;
   const rows = await db.select().from(shares).where(and(inList(shares.ref, refs), inList(shares.principal, await principalsFor(reader, true))));
   for (const r of rows) {
     const had = out.get(r.ref);
-    if (!had || ROLE_RANK[r.role as Role] > ROLE_RANK[had.role]) out.set(r.ref, { role: r.role as Role, title: r.title, kind: r.kind });
+    // `granter`: the reader shared it, so their own role (the owner's, say) may be more than the share's.
+    const granter = (had?.granter ?? false) || r.grantedBy === reader.accountId;
+    if (!had || ROLE_RANK[r.role as Role] > ROLE_RANK[had.role]) out.set(r.ref, { role: r.role as Role, title: r.title, kind: r.kind, granter });
+    else had.granter = granter;
   }
   return out;
 }

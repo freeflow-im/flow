@@ -9,6 +9,7 @@ import type { FoundReference } from '../lib/references';
 import { useBoundApi } from '../lib/useBoundApi';
 import { useSelection } from '../state';
 import { SHARE_ARTIFACT_EVENT } from './ChatIntents';
+import DocCardPreview from './DocCardPreview';
 
 const article = (word: string) => (/^[aeiou]/i.test(word) ? 'an' : 'a');
 
@@ -52,6 +53,32 @@ export function ReferenceChip({ found, resolved }: { found: FoundReference; reso
   };
   const canShare = (resolved.role === 'manager' || resolved.role === 'owner') && (r.app !== 'chat' || r.kind === 'artifact');
   const canOpen = !!resolved.url || r.app === 'chat';
+
+  // A Docs file is a card with a small picture of it (DocCardPreview); anything else stays a one-line chip.
+  if (r.app === 'docs' && (r.kind === 'sheet' || r.kind === 'file') && r.organizationId) {
+    const button = 'shrink-0 rounded-[20px] border border-hairline bg-white px-[9px] py-[2px] text-xs font-[650] text-ink-soft hover:border-hairline2 hover:text-ink';
+    return (
+      <div data-testid="reference-chip" data-state="resolved" data-variant="card" data-ref={resolved.ref}
+        className="mt-1.5 flex w-fit max-w-[520px] items-stretch gap-3 rounded-lg border border-hairline bg-white/60 p-2">
+        <button type="button" data-testid="reference-picture" onClick={canOpen ? open : undefined} disabled={!canOpen} aria-label={`Open ${resolved.title}`} className="cursor-pointer disabled:cursor-default">
+          <DocCardPreview refString={resolved.ref} organizationId={r.organizationId} icon={resolved.icon} />
+        </button>
+        <div className="flex min-w-0 flex-col justify-between py-0.5 pr-1">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span aria-hidden className="text-sm leading-none">{resolved.icon}</span>
+              <span className="truncate text-sm font-semibold text-ink" data-testid="reference-title">{resolved.title}</span>
+            </div>
+            <div className="mt-0.5 truncate text-xs text-muted">{kind}{resolved.summary ? ` · ${resolved.summary}` : ''}</div>
+          </div>
+          <div className="mt-2 flex gap-1.5">
+            {canOpen && <button type="button" data-testid="reference-open" onClick={open} className={button}>Open</button>}
+            {canShare && <button type="button" data-testid="reference-share" onClick={share} className={button}>Share</button>}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div data-testid="reference-chip" data-state="resolved" data-ref={resolved.ref}
