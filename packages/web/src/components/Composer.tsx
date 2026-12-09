@@ -1,4 +1,5 @@
 import { useBoundApi } from '../lib/useBoundApi';
+import DocShareBar from './DocShareBar';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FileDTO, MessageDTO } from '@flow/shared';
 import { emojiMatches } from '@flow/shared';
@@ -580,6 +581,7 @@ export default function Composer({
           </span>
         </div>
       )}
+      {!editingId && !visitorMode && <DocShareBar text={text} channelId={channelId} workspaceId={sel.workspaceId} testPrefix={testPrefix} />}
       {addedNotice && (
         <p data-testid="mention-cta-added" className="mb-1.5 px-1 text-xs text-muted">
           {addedNotice}

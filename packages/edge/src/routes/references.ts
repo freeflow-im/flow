@@ -2,6 +2,7 @@
 // | { ref, denied: true }] } (docs/specs/platform.md §5.3, phase 6.4): each reference resolved for the caller, by the Org
 // object and the app objects the manifests name (src/references.ts, src/apps.ts). Chat's chips ask this, once per message list.
 import { Hono } from 'hono';
+import { parseReference, type Reference } from '@flow/shared';
 import { describeInApp } from '../apps';
 import type { Calendar } from '../calendar/object';
 import { nativeOwnerOf } from '../calendar/rules';
@@ -52,4 +53,85 @@ referenceRoutes.get('/v1/references', async (c) => {
   });
   c.header('Cache-Control', 'no-store');
   return c.json({ references });
+});
+
+/** How many people a share bar names before "and N others". */
+const NAMED = 3;
+
+/** A Docs file a reference names (a document or a stored file), or null for anything else. */
+function docsTarget(ref: string, org: string): { ref: Reference; kind: 'sheet' | 'file' } | null {
+  const r = parseReference(ref);
+  return r && r.organizationId === org && r.app === 'docs' && (r.kind === 'sheet' || r.kind === 'file') ? { ref: r, kind: r.kind } : null;
+}
+
+// GET /v1/references/reach?workspace=<org>&channel=<id>&refs=<ref>,… → { channel, references: [{ ref, role, missing,
+// names, guests }] }: for each Docs file the message box holds a link to, how many people in the channel cannot open it
+// (Chat's share bar). Asked by a member of the channel who can see the file; a file the caller cannot see is left out.
+referenceRoutes.get('/v1/references/reach', async (c) => {
+  const org = c.req.query('workspace') || c.req.query('org');
+  const channelId = c.req.query('channel');
+  if (!org || !channelId) throw badRequest('bad_request', 'name an organization and a channel: ?workspace=<id>&channel=<id>');
+  const who = await resolveCaller(c, org);
+  if (!who.user) throw new ApiError(401, 'unauthorized', 'missing bearer token');
+  if (!who.account) throw new ApiError(403, 'no_account', 'not a member of this organization');
+  const ns = c.env.DOCS;
+  const targets = (c.req.query('refs') ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, MAX_REFERENCES)
+    .map((ref) => ({ ref, t: docsTarget(ref, org) })).filter((x) => x.t);
+  const orgObject = c.env.ORG.get(c.env.ORG.idFromName(org));
+  const room = await orgObject.channelReaders(who.user.id, org, channelId);
+  if (!room) throw new ApiError(404, 'not_found', 'no such channel, or you are not in it');
+  c.header('Cache-Control', 'no-store');
+  if (!ns || targets.length === 0) return c.json({ channel: room.channel, references: [] });
+  const user = who.user, account = who.account;
+  const caller = { userId: user.id, email: user.email, token: who.token, ip: who.ip, accountId: account.id, channelIds: await orgObject.channelIdsOf(user.id) };
+  const others = room.readers.filter((r) => r.accountId !== account.id);
+  const origin = new URL(c.req.url).origin;
+  const references = [];
+  for (const { ref, t } of targets) {
+    const res = await ns.get(ns.idFromName(org)).handle(new Request(`${origin}/api/grants/${t!.kind}/${encodeURIComponent(t!.ref.id)}/readers?workspace=${encodeURIComponent(org)}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ readers: others.map(({ userId, accountId, channelIds }) => ({ userId, accountId, channelIds })) }),
+    }), caller, org);
+    if (!res.ok) continue;
+    const out = (await res.json()) as { role: string; without: string[] };
+    const missing = new Set(out.without);
+    const left = others.filter((r) => missing.has(r.accountId));
+    references.push({
+      ref, role: out.role, missing: left.length, guests: left.filter((r) => r.guest).length,
+      names: left.filter((r) => !r.isAgent).slice(0, NAMED).map((r) => r.displayName).filter(Boolean),
+    });
+  }
+  return c.json({ channel: room.channel, references });
+});
+
+// POST /v1/references/share { workspace, channel, ref, role } → { ok: true }: the share bar's button. Shares a Docs file
+// with a channel the caller is in (a `channel:<id>` grant, decision_log 2026-12-08), without the "shared with this
+// channel" line: the caller's message carries the link. Docs checks that the caller manages the file.
+referenceRoutes.post('/v1/references/share', async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { workspace?: string; channel?: string; ref?: string; role?: string };
+  const org = body.workspace;
+  if (!org || !body.channel || !body.ref) throw badRequest('bad_request', 'send { workspace, channel, ref, role }');
+  const role = body.role ?? 'viewer';
+  if (role !== 'viewer' && role !== 'editor') throw badRequest('bad_role', 'the role is viewer or editor');
+  const t = docsTarget(body.ref, org);
+  if (!t) throw badRequest('not_a_file', 'only a Docs file can be shared this way');
+  const who = await resolveCaller(c, org);
+  if (!who.user) throw new ApiError(401, 'unauthorized', 'missing bearer token');
+  if (!who.account) throw new ApiError(403, 'no_account', 'not a member of this organization');
+  const orgObject = c.env.ORG.get(c.env.ORG.idFromName(org));
+  const room = await orgObject.channelReaders(who.user.id, org, body.channel);
+  if (!room) throw new ApiError(404, 'not_found', 'no such channel, or you are not in it');
+  const ns = c.env.DOCS;
+  if (!ns) throw new ApiError(503, 'unavailable', 'Docs is not available here');
+  const user = who.user, account = who.account;
+  const caller = { userId: user.id, email: user.email, token: who.token, ip: who.ip, accountId: account.id, channelIds: await orgObject.channelIdsOf(user.id) };
+  const res = await ns.get(ns.idFromName(org)).handle(new Request(`${new URL(c.req.url).origin}/api/grants/${t.kind}/${encodeURIComponent(t.ref.id)}?workspace=${encodeURIComponent(org)}`, {
+    method: 'PUT', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ principal: `channel:${body.channel}`, role, notice: false }),
+  }), caller, org);
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new ApiError(res.status === 404 ? 404 : 403, 'refused', err.error ?? 'could not share this file');
+  }
+  return c.json({ ok: true });
 });

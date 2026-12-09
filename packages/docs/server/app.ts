@@ -1611,10 +1611,28 @@ export async function buildApp(opts: AppOptions) {
         return t ? sharingOf(req, t.kind, t.id, t.role) : reply;
       });
 
+      // Which of some readers cannot open the object (Chat's share bar: the members of a channel a link to it is
+      // about to go to). Asked by one who can see it; each reader is an account in the object's organization, with the
+      // channels it is in, matched against the grants as that reader's own request would be.
+      r.post('/api/grants/:kind/:id/readers', async (req, reply) => {
+        const t = named(req, reply, 'viewer');
+        if (!t) return reply;
+        const b = (req.body ?? {}) as { readers?: unknown };
+        const readers = Array.isArray(b.readers) ? (b.readers as { userId?: unknown; accountId?: unknown; channelIds?: unknown }[]).slice(0, 1000) : [];
+        const workspaces = new Set(t.row.workspace_id ? [t.row.workspace_id] : []);
+        const without: string[] = [];
+        for (const x of readers) {
+          if (typeof x?.userId !== 'string' || typeof x.accountId !== 'string') continue;
+          const channelIds = Array.isArray(x.channelIds) ? x.channelIds.filter((c): c is string => typeof c === 'string') : [];
+          if (!roleOf(db, { userId: x.userId, accountId: x.accountId, channelIds, workspaces }, t.kind, t.row)) without.push(x.accountId);
+        }
+        return { role: t.role, without };
+      });
+
       r.put('/api/grants/:kind/:id', async (req, reply) => {
         const t = named(req, reply, 'manager');
         if (!t) return reply;
-        const b = (req.body ?? {}) as { principal?: unknown; role?: unknown };
+        const b = (req.body ?? {}) as { principal?: unknown; role?: unknown; notice?: unknown };
         if (!GRANTABLE.includes(b.role as Role)) return reply.code(400).send({ error: 'The role is viewer, editor or manager.' });
         let p: ReturnType<typeof parsePrincipal>;
         try {
@@ -1637,7 +1655,11 @@ export async function buildApp(opts: AppOptions) {
         }
         const id = p.kind === 'org' ? await setOrg(req, t.kind, t.id, t.row, true) : t.id;
         grant(db, t.kind, id, b.principal as `account:${string}`, b.role as Role, req.user!.id);
-        reportGrant(req, t.kind, id, String(b.principal), b.role as Role);
+        // `notice: false`: no "shared with you / this channel" line (Chat's share bar sends the link in its own message).
+        if (b.notice === false) {
+          const d = describeObject(t.kind, id);
+          if (d) reportChange(req, d, String(b.principal), b.role as Role, true);
+        } else reportGrant(req, t.kind, id, String(b.principal), b.role as Role);
         return { ...sharingOf(req, t.kind, id, t.role), ...(id !== t.id ? { id } : {}) };
       });
 

@@ -1141,6 +1141,34 @@ export class Org extends DurableObject<OrgEnv> {
     return this.ctx.storage.sql.exec('SELECT 1 AS x FROM users WHERE id = ? AND is_agent = 1', userId).toArray().length > 0;
   }
 
+  /**
+   * The people in a channel as Docs' grants see them (Chat's share bar, routes/references.ts): each member's account and
+   * the channels it is in, with its name and kind. Personal agents are left out (they hold no grants: they act as their
+   * person). Null when the caller is not in the channel or it is not in this organization.
+   */
+  channelReaders(callerUserId: string, workspaceId: string, channelId: string): {
+    channel: { id: string; name: string | null; kind: string };
+    readers: { userId: string; accountId: string; displayName: string; guest: boolean; isAgent: boolean; channelIds: string[] }[];
+  } | null {
+    const sql = this.ctx.storage.sql;
+    const chan = sql.exec('SELECT id, name, kind FROM channels WHERE id = ? AND workspace_id = ?', channelId, workspaceId).toArray()[0];
+    if (!chan || !sql.exec('SELECT 1 AS x FROM channel_members WHERE channel_id = ? AND user_id = ?', channelId, callerUserId).toArray().length) return null;
+    const rows = sql.exec(
+      `SELECT m.user_id, m.account_id, m.kind, u.display_name, u.is_agent FROM channel_members c
+       JOIN workspace_members m ON m.user_id = c.user_id AND m.workspace_id = ?
+       JOIN users u ON u.id = c.user_id
+       WHERE c.channel_id = ? AND m.kind <> 'personal_agent' AND m.account_id IS NOT NULL LIMIT 1000`,
+      workspaceId, channelId,
+    ).toArray();
+    return {
+      channel: { id: chan.id as string, name: (chan.name as string | null) ?? null, kind: chan.kind as string },
+      readers: rows.map((r) => ({
+        userId: r.user_id as string, accountId: r.account_id as string, displayName: (r.display_name as string | null) ?? '',
+        guest: r.kind === 'guest', isAgent: !!r.is_agent, channelIds: this.channelIdsOf(r.user_id as string),
+      })),
+    };
+  }
+
   private userOfAccount(accountId: string): string | null {
     return (this.ctx.storage.sql.exec('SELECT user_id FROM workspace_members WHERE account_id = ?', accountId).toArray()[0]?.user_id as string | undefined) ?? null;
   }
