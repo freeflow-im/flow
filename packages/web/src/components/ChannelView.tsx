@@ -327,6 +327,17 @@ export default function ChannelView({ channelId }: { channelId: string }) {
             {/* nothing to stack yet (fetch in flight) — keep a clickable target */}
             {shown.length === 0 && <span className="text-sm text-muted">👥</span>}
           </button>
+          {/* The side panel's Docs tab: find a file and drag it into a message (a FreeFlow server's, as pins are) */}
+          {caps.pins.state !== 'unavailable' && <button
+            type="button"
+            data-testid="channel-docs-trigger"
+            title={sel.docsOpen ? 'Close Docs' : 'Docs: drag a file into a message'}
+            aria-pressed={sel.docsOpen}
+            className={`rounded-lg px-1.5 py-1 text-[15px] leading-none hover:bg-daypill/60 hover:text-ink max-md:hidden ${sel.docsOpen ? 'bg-daypill/70 text-ink' : 'text-muted'}`}
+            onClick={() => sel.openDocs(!sel.docsOpen)}
+          >
+            📄
+          </button>}
           {/* #188: pins, artifacts and channel options share one "⋯" menu */}
           {caps.pins.state !== 'unavailable' && <button
             type="button"

@@ -34,7 +34,7 @@ import { attachedNote, picturesNote } from './agentPictures';
 import type { PublishInput, SubscriptionRead } from '../events/core';
 import { agentStampFor, logEntryFor, type AgentStamp } from './eventLog';
 import { config } from './config';
-import { isActiveAccount, recordShare, revokeShare, shareEvents, sharedRefsOf, sharedWith, type RecordShareInput, type RevokeShareInput, type SharedItem } from './services/shares';
+import { isActiveAccount, recordShare, revokeShare, shareEvents, sharedRefsOf, sharedWith, sharedWithChannel, type RecordShareInput, type RevokeShareInput, type SharedItem } from './services/shares';
 import { eq, and } from 'drizzle-orm';
 import { sweepIdleVisitors, visitorBySession, visitorMayReceive, type MessageTimes, type VisitorSocket } from './services/visitors';
 import { cleanPrompts, type AssistantPrompts } from '@flow/shared/assistant';
@@ -1366,6 +1366,15 @@ export class Org extends DurableObject<OrgEnv> {
    * what is shared with the whole organization. */
   async sharedWith(reader: { accountId: string; channelIds?: string[] }, opts?: { includeOrg?: boolean }): Promise<SharedItem[]> {
     return withDb(this.db, () => sharedWith(this.shareReader(reader), opts));
+  }
+
+  /** What is shared with a channel, for one of its members (GET /v1/channels/:id/shared); null when the caller is not in it. */
+  async sharedWithChannel(callerUserId: string, workspaceId: string, channelId: string): Promise<SharedItem[] | null> {
+    const inIt = this.ctx.storage.sql.exec(
+      'SELECT 1 AS x FROM channel_members m JOIN channels c ON c.id = m.channel_id WHERE m.channel_id = ? AND m.user_id = ? AND c.workspace_id = ?', channelId, callerUserId, workspaceId,
+    ).toArray().length > 0;
+    if (!inIt) return null;
+    return withDb(this.db, () => sharedWithChannel(channelId));
   }
 
   /** A Meet meeting made for a member, by their account: the booking page's "FreeFlow Meet" (Calendar). Its code, or null. */

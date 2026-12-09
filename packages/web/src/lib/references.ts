@@ -3,7 +3,8 @@
 // GET /v1/references per message list — not as a fetched link preview (the server skips those, unfurl/index.ts).
 import { createContext, useContext, useEffect, useState } from 'react';
 import { formatReference, type MessageDTO } from '@flow/shared';
-import { referenceOf, type AddressedReference, type ResolvedReference } from '@flow/suite-bar';
+import { referenceOf, type AddressedReference, type DocsFileRef, type ResolvedReference } from '@flow/suite-bar';
+import { addressOf } from '@flow/shared/addresses';
 
 const URL_RE = /https?:\/\/[^\s<>()[\]"'`]+/g;
 
@@ -69,4 +70,11 @@ export function useResolvedReferences(
   }, [key]);
   const byRef = known.scope === `${origin}|${organizationId}` ? known.byRef : new Map<string, ResolvedReference>();
   return { origin, organizationId, get: (ref) => byRef.get(ref) };
+}
+
+/** The address of a Docs file dragged from the side panel's Docs tab (@flow/suite-bar's DocsFileRef), in `organizationId`:
+ * a path on the server, as a message names it. */
+export function docsAddressOf(file: Pick<DocsFileRef, 'kind' | 'id'>, organizationId: string): string | null {
+  const stored = file.kind === 'file';
+  return addressOf({ organizationId, app: 'docs', kind: stored ? 'file' : 'sheet', id: file.id }, stored ? 'file' : file.kind);
 }

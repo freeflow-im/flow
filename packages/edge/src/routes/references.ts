@@ -172,3 +172,17 @@ referenceRoutes.get('/v1/references/preview/image', async (c) => {
   if (!res || !res.ok || !/^image\/(png|jpeg|gif|webp)$/.test(type)) throw new ApiError(404, 'not_found', 'no such picture, or you cannot open it');
   return new Response(res.body, { headers: { 'content-type': type, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' } });
 });
+
+// GET /v1/channels/:id/shared?workspace=<org> → { shares: [{ ref, kind, title, role, grantedBy, at, url }] }: the files
+// shared with a channel (its `channel:<id>` grants in the share index), for the Files tab; only for a member of it.
+referenceRoutes.get('/v1/channels/:id/shared', async (c) => {
+  const org = c.req.query('workspace') || c.req.query('org');
+  if (!org) throw badRequest('organization_required', 'name an organization: ?workspace=<id>');
+  const who = await resolveCaller(c, org);
+  if (!who.user) throw new ApiError(401, 'unauthorized', 'missing bearer token');
+  if (!who.account) throw new ApiError(403, 'no_account', 'not a member of this organization');
+  const shares = await c.env.ORG.get(c.env.ORG.idFromName(org)).sharedWithChannel(who.user.id, org, c.req.param('id'));
+  if (!shares) throw new ApiError(404, 'not_found', 'no such channel, or you are not in it');
+  c.header('Cache-Control', 'no-store');
+  return c.json({ shares: shares.map(({ ref, kind, title, role, grantedBy, at, url }) => ({ ref, kind, title, role, grantedBy, at, url })) });
+});

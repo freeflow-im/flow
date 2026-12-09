@@ -194,6 +194,12 @@ export async function sharedWith(reader: ShareReader, opts: { includeOrg?: boole
   return [...best.values()].map((r) => ({ ref: r.ref, kind: r.kind, title: r.title, role: r.role, principal: r.principal, grantedBy: r.grantedBy, at: r.at, url: urlOf(parseReference(r.ref), r.kind) ?? '' }));
 }
 
+/** What is shared with one channel (its `channel:<id>` grants), newest first: the Files tab's "Shared with this channel". */
+export async function sharedWithChannel(channelId: string): Promise<SharedItem[]> {
+  const rows = await db.select().from(shares).where(eq(shares.principal, `channel:${channelId}`)).orderBy(desc(shares.at));
+  return rows.map((r) => ({ ref: r.ref, kind: r.kind, title: r.title, role: r.role, principal: r.principal, grantedBy: r.grantedBy, at: r.at, url: urlOf(parseReference(r.ref), r.kind) ?? '' }));
+}
+
 /** Of the references named, those shared with the reader (the organization's included), each with the highest role it is
  * given and its row's title and kind: what GET /v1/references answers from the index (services/references.ts). */
 export async function sharesOf(reader: ShareReader, refs: string[]): Promise<Map<string, { role: Role; title: string; kind: string; granter: boolean }>> {

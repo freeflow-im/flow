@@ -18,6 +18,7 @@ import { useChannelFiles, useChannels } from '../hooks';
 import { useSelection } from '../state';
 import { LightboxButton, LightboxShell } from './Lightbox';
 import { useFileImageSource } from './FileImage';
+import ChannelDocsShares from './ChannelDocsShares';
 
 const SORTS: { key: ChannelFileSort; label: string }[] = [
   { key: 'newest', label: 'Newest' },
@@ -105,6 +106,7 @@ export default function FilesPanel({ channelId }: { channelId: string }) {
         loading={files.isLoading}
         loadingMore={isFetchingNextPage}
         sentinelRef={sentinel}
+        docs={<ChannelDocsShares channelId={channelId} workspaceId={sel.workspaceId} />}
         onOpen={setPreview}
       />
       {preview && <FilePreview file={preview} onClose={() => setPreview(null)} />}
@@ -124,6 +126,7 @@ export function FilesList({
   loadingMore,
   sentinelRef,
   onOpen,
+  docs,
 }: {
   channelName: string | null;
   total: number;
@@ -134,6 +137,8 @@ export function FilesList({
   loadingMore: boolean;
   sentinelRef?: React.Ref<HTMLDivElement>;
   onOpen: (f: ChannelFileDTO) => void;
+  /** The Docs files shared with the channel, above the files posted in it. */
+  docs?: React.ReactNode;
 }) {
   return (
     <div data-testid="files-panel" className="flex min-h-0 flex-1 flex-col">
@@ -166,6 +171,7 @@ export function FilesList({
       </div>
 
       <div className="mt-2 min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        {docs}
         {loading ? (
           <p className="px-1.5 py-6 text-center text-[13px] text-faint">Loading…</p>
         ) : rows.length === 0 ? (
