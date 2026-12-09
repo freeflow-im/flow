@@ -34,6 +34,9 @@ export const APP_MANIFESTS: AppManifest[] = [
     // A person's assistant asked in Chat (agents.md §1.1): the Worker runs the turn with Chat's page and its Chat tools.
     assistant: { pages: ['chat'] },
     tab: { label: 'Chat', shortcut: '2', badge: 'chat-unread' },
+    // Calendar and Docs beside the conversation, as in Mail (docs/specs/side-panel.md): a Docs file dragged from the
+    // panel into the message box goes in as its link.
+    sidePanels: ['calendar', 'docs'],
     // Its files stay at the root, whatever its path: they are the suite's root files too (the tab icons, /privacy).
     client: { dist: 'packages/web/dist', basePath: '/' },
     // Its page is /chat (the root sends there: edge routes/pages.ts), and every other address (an invite link, a join

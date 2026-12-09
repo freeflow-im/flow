@@ -1,5 +1,7 @@
 import { useBoundApi } from '../lib/useBoundApi';
 import { isInHome } from '@flow/suite-bar';
+import { SidePanel as SuiteSidePanel, sidePanelsOf } from '@flow/suite-bar/side-panel';
+import { useCapabilities } from '../lib/backend';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type {
@@ -33,6 +35,22 @@ import { getHost, isLookingAtApp, onLookingChange } from '../lib/host';
 import { useConnectionSync } from '../lib/backgroundSync';
 import type { NotificationRouting } from '@flow/shared';
 import Sidebar from './Sidebar';
+
+/** The suite's panels beside Chat: Calendar and Docs (Chat's manifest). */
+const SUITE_PANELS = sidePanelsOf('chat');
+
+/** Whether a media query matches, kept current as the window changes. */
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const onChange = () => setMatches(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [query]);
+  return matches;
+}
 import ChannelView from './ChannelView';
 import ActivityView from './ActivityView';
 import SearchView from './SearchView';
@@ -55,6 +73,7 @@ export default function Main({ onActivityUnread }: { onActivityUnread?: (count: 
   // Every request and the socket below belong to this connection, not to the
   // page's origin — see docs/specs/multi-server-workspaces.md.
   const runtime = useRuntime();
+  const caps = useCapabilities();
   const qc = useQueryClient();
   const [status, setStatus] = useState<SocketStatus>('connecting');
   // Post-connect refetches in flight (#234) — see the socket effect below.
@@ -69,6 +88,13 @@ export default function Main({ onActivityUnread }: { onActivityUnread?: (count: 
   const [isMobile, setIsMobile] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches,
   );
+  // Calendar and Docs beside the conversation, as in Mail (docs/specs/side-panel.md): only where the suite serves this
+  // page (its panels are same-origin pages), not on a phone-sized screen, and not for a Slack connection.
+  const suitePanels = !isMobile && caps.pins.state !== 'unavailable' && runtime.origin === window.location.origin;
+  // In a narrow window it opens over the page, as Mail's does, so the conversation keeps its room: below 900 px, or below
+  // 1280 px while Chat's own panel (a thread, an artifact, the files) is open beside it.
+  const narrow = useMediaQuery('(max-width: 899px)');
+  const crowded = useMediaQuery('(max-width: 1279px)');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const socketRef = useRef<Pick<SocketClient, 'start' | 'stop' | 'sendTyping'> | null>(null);
   /** Notification ids already counted, so a replayed `notification.created` is not counted twice. */
@@ -691,7 +717,7 @@ export default function Main({ onActivityUnread }: { onActivityUnread?: (count: 
               onClick={() => setDrawerOpen(false)}
             />
           )}
-          <div className="flex min-h-0 min-w-0 flex-1">
+          <div className="relative flex min-h-0 min-w-0 flex-1">
             {sel.channelId === ACTIVITY_VIEW_ID ? (
               <ActivityView />
             ) : sel.channelId === SCHEDULED_VIEW_ID ? (
@@ -708,7 +734,10 @@ export default function Main({ onActivityUnread }: { onActivityUnread?: (count: 
               <>
                 <ChannelView key={sel.channelId} channelId={sel.channelId} />
                 {/* tabbed side panel: Thread + the channel's artifacts (phase 13) */}
-                {(sel.threadRootId || sel.artifactId || sel.filesOpen || sel.docsOpen) && <SidePanel />}
+                {(sel.threadRootId || sel.artifactId || sel.filesOpen) && <SidePanel />}
+                {suitePanels && (
+                  <SuiteSidePanel host="chat" panels={SUITE_PANELS} overlay={narrow || (crowded && !!(sel.threadRootId || sel.artifactId || sel.filesOpen))} />
+                )}
               </>
             ) : (
               <div className="flex min-w-0 flex-1 flex-col">

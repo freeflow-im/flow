@@ -73,9 +73,6 @@ export interface Selection {
    * and artifact tabs on the same surface: true means the Files tab is the
    * visible one. */
   filesOpen: boolean;
-  /** The Docs tab in the side panel: Docs' own panel page, to find a file and drag it into a message. Unlike Files it is
-   * not the channel's, so it stays open from one channel to the next. */
-  docsOpen: boolean;
   /** Message being edited inline (hover menu or composer ↑) — ui_nits item 4. */
   editingMessageId: string | null;
   /** Message to scroll to + flash after navigation (phase 12 Activity feed
@@ -109,8 +106,6 @@ export interface Selection {
   openArtifactIn(channelId: string, artifactId: string): void;
   /** Open (or close) the channel Files tab in the side panel. */
   openFiles(open: boolean): void;
-  /** Open (or close) the Docs tab in the side panel. */
-  openDocs(open: boolean): void;
   openThread(id: string | null): void;
   /** Make the Thread tab the visible one (thread stays open). */
   showThread(): void;

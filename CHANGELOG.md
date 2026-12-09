@@ -12,7 +12,8 @@ This file keeps two things:
 
 ## Parity
 
-- **The Docs share bar, the Docs side-panel tab and the Files tab's "Shared from Docs" are on web and desktop only (2026-12-08, Taskboard task 83).** macOS and iOS show Docs links as cards but cannot share a file with the channel from the message box (gap to close: same `/v1/references/reach` and `/share` endpoints).
+- **The Docs share bar and the Files tab's "Shared from Docs" are on web and desktop only (2026-12-08, Taskboard task 83).** macOS and iOS show Docs links as cards but cannot share a file with the channel from the message box (gap to close: same `/v1/references/reach` and `/share` endpoints).
+- **Chat's Calendar and Docs side panel is on the web only (2026-12-08, Taskboard task 85).** The desktop app serves Chat from `app://flow` and signs in with a token, so the panels' pages (same-address, cookie sign-in) cannot show there; macOS and iOS have no side panel (gap to close, desktop first).
 - **Attaching a Docs file to a web page's upload field (`browser_attach`) is FreeFlow Browser only (2026-12-08, Taskboard task 82).** The browser tools run only through the Chrome extension, so macOS, iOS and the desktop app have no equivalent (deliberate).
 - **Mail autosave to Drafts and the minimizable composer are on web and desktop only (2026-12-04, Taskboard task 78).** Mail is web only; macOS and iOS have no Mail (deliberate).
 - **Agents speaking aloud plays on web and desktop only (2026-12-03, Taskboard task 76).** The player is in the suite bar; macOS and iOS do not play `speak` yet (gap to close: same part URLs with AVPlayer).

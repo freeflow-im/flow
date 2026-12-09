@@ -2,7 +2,8 @@
 
 Status: phases 1 and 2 built 2026-11-13; drag and drop of a Docs file into Mail built 2026-11-14 (onto a composer, an open
 conversation or a row of the list; Mail → Calendar and Calendar → Mail not yet). Phases 1 and 2 built 2026-11-13 (web: Mail hosts Calendar, Docs and the anchored assistant). Phase 3 dropped by
-the operator; drag and drop (phase 4) and more hosts (phase 5) are next.
+the operator; drag and drop (phase 4) and more hosts (phase 5) are next. Chat hosts Calendar and Docs since 2026-12-08
+(web; over the page below 900 px, or below 1280 px while Chat's own panel is open).
 
 ## 1. What it is
 
