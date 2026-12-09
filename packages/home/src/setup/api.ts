@@ -1,7 +1,7 @@
 // The calls setup makes (docs/specs/onboarding.md): the platform's /v1 routes and the assistant's /api/agent ones, so
 // Home depends on no other app.
 import type { AccountDTO, AccountKind, AgentDefinitionDTO, DomainDTO, InviteResultDTO, SubscriptionDTO, UsableAgentDTO, WorkspaceDTO, WorkspaceInviteDTO, WorkspaceMemberDTO } from '@flow/shared';
-import type { AgentAvatarPreset, AssistantSettings } from '@flow/shared/assistant';
+import type { AgentAvatarPreset, ModelEntryInput, OrgModelsDTO } from '@flow/shared/assistant';
 import type { CalendarProvider, MailProviderPreset, NewCalendarAccount, NewMailAccount } from '@flow/suite-bar/link-accounts';
 import { HomeApiError } from '../api';
 
@@ -78,15 +78,20 @@ export const setupApi = {
   subscriptions: async (org: string) => (await request<{ subscriptions: SubscriptionDTO[] }>('GET', `/v1/events/subscriptions?workspace=${enc(org)}`)).subscriptions,
   createSubscription: async (org: string, body: unknown) => (await request<{ subscription: SubscriptionDTO }>('POST', `/v1/events/subscriptions?workspace=${enc(org)}`, body)).subscription,
   removeSubscription: (org: string, id: string) => request<unknown>('DELETE', `/v1/events/subscriptions/${enc(id)}?workspace=${enc(org)}`),
-  /** Whether the organization has a model its agents run on (Admin › Agents); without one the assistant cannot answer. */
-  hasModel: async (org: string) => modelReady((await request<{ settings: AssistantSettings }>('GET', `${ws(org)}/assistant/model`).catch(() => null))?.settings ?? null),
+  /** The organization's models and saved keys (Admin › Agents' list). */
+  models: (org: string) => request<OrgModelsDTO>('GET', `${ws(org)}/assistant/models`),
+  /** Adds a model, its key checked against the provider first; `makeDefault` makes every agent without a pin run on it. */
+  addModel: async (org: string, input: ModelEntryInput) => (await request<{ models: OrgModelsDTO }>('POST', `${ws(org)}/assistant/models`, input)).models,
+  /** Whether the organization has a model its agents run on; without one the assistant cannot answer. */
+  hasModel: async (org: string) => modelReady(await request<OrgModelsDTO>('GET', `${ws(org)}/assistant/models`).catch(() => null)),
 };
 
-/** Whether the model settings name a usable model: the server's own (`default`), or a provider with its key saved. */
-export function modelReady(s: Pick<AssistantSettings, 'provider' | 'builtIn' | 'anthropicKey' | 'openaiKey' | 'openrouterKey'> | null): boolean | null {
-  if (!s) return null;
-  if (s.provider === 'anthropic') return !!s.anthropicKey;
-  if (s.provider === 'openai') return !!s.openaiKey;
-  if (s.provider === 'openrouter') return !!s.openrouterKey;
-  return s.builtIn;
+/**
+ * Whether the organization's agents have a model to run on: the default entry can run (its key is saved), or, with no
+ * entries yet, the server has a built-in model. null when not known.
+ */
+export function modelReady(m: Pick<OrgModelsDTO, 'entries' | 'defaultId' | 'builtIn'> | null): boolean | null {
+  if (!m) return null;
+  const chosen = m.entries.find((e) => e.id === m.defaultId);
+  return chosen ? chosen.ready : m.builtIn;
 }

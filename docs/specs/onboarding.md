@@ -17,7 +17,7 @@ Status: built 2026-11-17 (branch `onboarding/workspace-setup`). Design: the "Fre
    `POST /v1/auth/code` mails it and never says whether the address has an account; `POST /v1/auth/code/verify` signs an
    account in, or answers a sign-up token for `register/complete`. A code lasts 10 minutes and 5 tries, one mailed per 30
    seconds. Emailed sign-up and sign-in links, reset and setup links keep working.
-2. **Setup** (`/home/setup`, Home's own page, no sidebar). Six steps (seven with an own domain), with a step bar at the top:
+2. **Setup** (`/home/setup`, Home's own page, no sidebar). Seven steps (eight with an own domain), with a step bar at the top:
    1. **Workspace** — name and address. The free choice is `<slug>.freeflow.im`; the own-domain choice records the
       domain, which the next step connects. The screen states the 2026-11-15 ruling plainly: agents get addresses at the
       workspace domain; a person links their own mail, or gets an address once an own domain has mail.
@@ -29,6 +29,12 @@ Status: built 2026-11-17 (branch `onboarding/workspace-setup`). Design: the "Fre
       iCloud, Outlook, Yahoo, Fastmail, any server), calendars by Google sign-in, iCloud, Fastmail or any CalDAV server.
       Where people get no hosted mailbox, the first linked mailbox becomes the address coworkers see, and the person can
       pick another. "Set this up later" goes on.
+   1d. **Model** — owners and admins only (step number 8, so saved steps keep their meaning; the order comes from
+      `STEPS`). The model every agent runs on, on the workspace's own API key: Anthropic, OpenAI or OpenRouter, a model
+      from the catalogue (OpenRouter: any id), and the key, checked with the provider before it is saved. It is added
+      to the organization's models as the default (`POST /assistant/models`, as Admin › Agents does). A workspace that
+      already has a usable default sees its name and goes on. "Skip for now" goes on with no model (or the built-in
+      one). Subscription sign-in (Claude, ChatGPT) is not offered: ruling 2026-12-08 in decision_log.md.
    2. **Chief of Staff** — the person's assistant introduces itself in a scripted chat (no model call). The person picks
       a name (chips or typed) and one of the eight picture presets. Saving names the assistant (`nameAssistant`: its
       address and mailbox) and sets its picture.

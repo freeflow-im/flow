@@ -2,10 +2,13 @@
 // automations, and the request a written automation becomes for the person's assistant.
 import type { MemberRole, SubscriptionDTO } from '@flow/shared';
 
+// In the order they are taken. A step's number is what is saved and put in the address, so a step added later gets the
+// next free number (the Model step is 8) and numbers never move; the order comes from this list.
 export const STEPS = [
   { n: 1, label: 'Workspace' },
   { n: 2, label: 'Domain' },
   { n: 3, label: 'Email & calendar' },
+  { n: 8, label: 'Model' },
   { n: 4, label: 'Chief of Staff' },
   { n: 5, label: 'Omni' },
   { n: 6, label: 'Team' },
@@ -15,24 +18,31 @@ export type StepNumber = (typeof STEPS)[number]['n'];
 /** The last step, where the ready-made automations are made the first time it is reached. */
 export const LAST_STEP: StepNumber = 7;
 
+/** Whether `n` is a step number. */
+export const isStep = (n: number): n is StepNumber => STEPS.some((s) => s.n === n);
+
+/** Where a step comes in the order (STEPS'), for comparing steps. */
+export const orderOf = (n: StepNumber): number => STEPS.findIndex((s) => s.n === n);
+
 /**
- * The steps a person goes through (§1): an owner or admin all of them, the Domain step only when the workspace has a
- * domain of its own to set up; everyone else their email and calendar, their assistant and automations.
+ * The steps a person goes through (§1), in order: an owner or admin all of them, the Domain step only when the workspace
+ * has a domain of its own to set up; everyone else their email and calendar, their assistant and automations (the
+ * workspace's model is an admin's to choose).
  */
 export function stepsFor(role: MemberRole | string | null, ownDomain = false): StepNumber[] {
   const admin = role === 'owner' || role === 'admin' || role === null;
-  if (!admin) return [3, 4, 7];
-  return ownDomain ? [1, 2, 3, 4, 5, 6, 7] : [1, 3, 4, 5, 6, 7];
+  const mine: StepNumber[] = !admin ? [3, 4, 7] : ownDomain ? [1, 2, 3, 8, 4, 5, 6, 7] : [1, 3, 8, 4, 5, 6, 7];
+  return mine;
 }
 
 /** The step after `n` among `steps`, or null after the last. */
 export function nextStep(steps: StepNumber[], n: StepNumber): StepNumber | null {
-  return steps.find((s) => s > n) ?? null;
+  return steps.find((s) => orderOf(s) > orderOf(n)) ?? null;
 }
 
 /** The step before `n` that can still be visited (never step 1 once the workspace exists). */
 export function previousStep(steps: StepNumber[], n: StepNumber): StepNumber | null {
-  const earlier = steps.filter((s) => s < n && s !== 1);
+  const earlier = steps.filter((s) => orderOf(s) < orderOf(n) && s !== 1);
   return earlier[earlier.length - 1] ?? null;
 }
 

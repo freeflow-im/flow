@@ -7,20 +7,28 @@ import { modelReady } from './api';
 
 describe('setup steps', () => {
   it('gives owners and admins every step, the Domain step only with a domain of their own, and everyone else three', () => {
-    expect(stepsFor(null)).toEqual([1, 3, 4, 5, 6, 7]);
-    expect(stepsFor('owner', true)).toEqual([1, 2, 3, 4, 5, 6, 7]);
-    expect(stepsFor('admin')).toEqual([1, 3, 4, 5, 6, 7]);
+    expect(stepsFor(null)).toEqual([1, 3, 8, 4, 5, 6, 7]);
+    expect(stepsFor('owner', true)).toEqual([1, 2, 3, 8, 4, 5, 6, 7]);
+    expect(stepsFor('admin')).toEqual([1, 3, 8, 4, 5, 6, 7]);
     expect(stepsFor('member', true)).toEqual([3, 4, 7]);
   });
 
   it('moves forward and back, never back to making the workspace', () => {
     expect(nextStep([3, 4, 7], 4)).toBe(7);
     expect(nextStep([3, 4, 7], 7)).toBeNull();
-    expect(nextStep([1, 2, 3, 4, 5, 6, 7], 2)).toBe(3);
-    expect(previousStep([1, 3, 4, 5, 6, 7], 5)).toBe(4);
-    expect(previousStep([1, 2, 3, 4, 5, 6, 7], 3)).toBe(2);
-    expect(previousStep([1, 3, 4, 5, 6, 7], 3)).toBeNull();
+    expect(nextStep([1, 2, 3, 8, 4, 5, 6, 7], 2)).toBe(3);
+    expect(previousStep([1, 3, 8, 4, 5, 6, 7], 5)).toBe(4);
+    expect(previousStep([1, 2, 3, 8, 4, 5, 6, 7], 3)).toBe(2);
+    expect(previousStep([1, 3, 8, 4, 5, 6, 7], 3)).toBeNull();
     expect(previousStep([3, 4, 7], 7)).toBe(4);
+  });
+
+  it('puts the Model step (8) after Email & calendar and before Chief of Staff, by the list, not the number', () => {
+    expect(nextStep([1, 3, 8, 4, 5, 6, 7], 3)).toBe(8);
+    expect(nextStep([1, 3, 8, 4, 5, 6, 7], 8)).toBe(4);
+    expect(previousStep([1, 3, 8, 4, 5, 6, 7], 4)).toBe(8);
+    expect(previousStep([1, 3, 8, 4, 5, 6, 7], 8)).toBe(3);
+    expect(nextStep([1, 3, 8, 4, 5, 6, 7], 7)).toBeNull();
   });
 });
 
@@ -68,12 +76,12 @@ describe('a written automation', () => {
 });
 
 describe('the model check', () => {
-  it('is ready with the server’s own model or a saved key for the chosen provider', () => {
-    const base = { builtIn: false, anthropicKey: null, openaiKey: null, openrouterKey: null };
+  it('is ready when the default model can run, or with no models when the server has its own', () => {
+    const entry = (id: string, ready: boolean) => ({ id, provider: 'anthropic' as const, model: 'claude-sonnet-5-5', label: 'Anthropic · Claude Sonnet 5.5', ready });
     expect(modelReady(null)).toBeNull();
-    expect(modelReady({ ...base, provider: 'default' })).toBe(false);
-    expect(modelReady({ ...base, provider: 'default', builtIn: true })).toBe(true);
-    expect(modelReady({ ...base, provider: 'anthropic', anthropicKey: '••••abcd' })).toBe(true);
-    expect(modelReady({ ...base, provider: 'openai' })).toBe(false);
+    expect(modelReady({ entries: [], defaultId: null, builtIn: false })).toBe(false);
+    expect(modelReady({ entries: [], defaultId: null, builtIn: true })).toBe(true);
+    expect(modelReady({ entries: [entry('a', true)], defaultId: 'a', builtIn: false })).toBe(true);
+    expect(modelReady({ entries: [entry('a', false), entry('b', true)], defaultId: 'a', builtIn: true })).toBe(false);
   });
 });
