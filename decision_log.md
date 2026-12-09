@@ -1,5 +1,14 @@
 # Decision log
 
+## 2026-12-08 — Setup's Model step takes API keys only; no Claude or ChatGPT subscription sign-in (Taskboard task 84)
+
+- **Ruling (Scott):** the Model step offers an API key (Anthropic, OpenAI, OpenRouter) only.
+- **Why not sign in with Claude:** Anthropic's terms allow a Claude Free/Pro/Max sign-in token only in Claude Code and
+  Claude.ai, not in other products, and there is no OAuth client for other apps to register.
+- **Why not sign in with ChatGPT (for now):** OpenAI's open-source path (developers.openai.com/siwc) is for local apps:
+  the sign-in returns to `127.0.0.1` and each sign-in is one install. Our agents call models from the Worker, which is a
+  hosted app, and a hosted app needs OpenAI's partner form. A desktop-only version is possible later.
+
 ## 2026-11-30 — Static MCP keys act as the member who made them (Taskboard task 67)
 
 - **Ruling (Scott):** every member, not only admins, can make static MCP keys, with their own limited permissions. The
