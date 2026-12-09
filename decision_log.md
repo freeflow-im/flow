@@ -2324,3 +2324,10 @@ one-recipient MCP correction).
 
 - **freeflow.im shows the FreeFlow Welcome page; a signed-out visitor at app.freeflow.im goes straight to Log in**
   (Scott). The generic list of Freeflow tools that was freeflow.im's home page moves to freeflow.im/tools.
+
+## 2026-12-08 — Docs links in Chat: share with the channel, cards from Docs' own preview (Taskboard task 83)
+
+- **The share bar shares with the channel (`channel:<id>` grant), not with each member** (Scott). People who join
+  later can open the file, and people who leave lose it; the grant posts no extra "shared" line in Chat.
+- **Cards use a small preview Docs builds on request (text, cells, first slide, picture), not stored images.** Docs
+  already makes these previews; stored thumbnails would need rendering, storage and refresh on every edit.
