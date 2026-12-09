@@ -53,11 +53,17 @@ describe('the Model step', () => {
     expect(onDone).not.toHaveBeenCalled();
   });
 
-  it('needs a key unless one is saved, and can be skipped', async () => {
+  it('needs a key unless one is saved, and can be skipped after an alert', async () => {
     const { onDone } = mount(none, () => json({}));
     expect((await screen.findByTestId('setup-model-save')).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByTestId('setup-model-skip-note').textContent).toContain('can’t answer');
+    expect(screen.queryByTestId('setup-model-skip-alert')).toBeNull();
     fireEvent.click(screen.getByTestId('setup-model-skip'));
+    expect(screen.getByTestId('setup-model-skip-alert').textContent).toContain('won’t answer');
+    expect(onDone).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('setup-model-skip-cancel'));
+    expect(screen.queryByTestId('setup-model-skip-alert')).toBeNull();
+    fireEvent.click(screen.getByTestId('setup-model-skip'));
+    fireEvent.click(screen.getByTestId('setup-model-skip-confirm'));
     expect(onDone).toHaveBeenCalled();
   });
 
