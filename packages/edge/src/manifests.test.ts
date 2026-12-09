@@ -51,7 +51,7 @@ describe('the manifests and the Worker', () => {
     const clients = clientsFrom(APP_MANIFESTS, root, out);
     expect(clients.slice(0, 4)).toEqual([
       { name: 'chat', from: path.join(root, 'packages/web/dist'), to: path.join(out, '/'), page: 'index.html', extra: [], optional: false },
-      { name: 'docs', from: path.join(root, 'packages/docs/dist/client'), to: path.join(out, 'docs/'), page: 'docs.html', extra: [], optional: false },
+      { name: 'docs', from: path.join(root, 'packages/docs/dist/client'), to: path.join(out, 'docs/'), page: 'docs.html', extra: [{ file: 'thumb.html', page: 'docs-thumb.html' }], optional: false },
       { name: 'mail', from: path.join(root, 'packages/mail/dist'), to: path.join(out, 'mail/'), page: 'mail.html', extra: [], optional: true },
       { name: 'calendar', from: path.join(root, 'packages/calendar/dist'), to: path.join(out, 'calendar/'), page: 'calendar.html', extra: [{ file: 'book.html', page: 'calendar-book.html' }], optional: true },
     ]);

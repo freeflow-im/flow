@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { THEMES, type Slide } from './deck.ts';
-import { cardPreview } from './preview.ts';
+import { cardPreview, plainMarkdown } from './preview.ts';
+
+describe('plainMarkdown', () => {
+  it('keeps the words and drops the marks', () => {
+    const md = '# Residential Lease Agreement\n\n#### 1685 13th St\n\n- **Rent:** $2,000 a [month](https://x.y)\n> quoted `code`\n\n```\nfenced\n```\n![pic](a.png)';
+    expect(plainMarkdown(md)).toBe('Residential Lease Agreement\n\n1685 13th St\n\nRent: $2,000 a month\nquoted code\n\nfenced');
+  });
+});
 
 const text = (role: 'title' | 'body', ...paragraphs: string[]) => ({ id: role, type: 'text' as const, role, x: 0, y: 0, w: 1, h: 1, paragraphs: paragraphs.map((t) => ({ text: t })) });
 

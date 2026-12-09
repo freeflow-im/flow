@@ -17,8 +17,8 @@ export type FilePreview =
   | { kind: 'empty' };
 
 const TEXT_CHARS = 900;
-const GRID_ROWS = 12;
-const GRID_COLS = 6;
+export const GRID_ROWS = 12;
+export const GRID_COLS = 6;
 
 /** A whiteboard's text, one item per line. */
 export function whiteboardPreview(board: Whiteboard): FilePreview {
@@ -91,6 +91,27 @@ const CARD_TEXT = 280;
 const CARD_ROWS = 5;
 const CARD_COLS = 4;
 const CARD_LINES = 4;
+
+/** Markdown as the words it shows, for a card: no heading or list marks, emphasis, code fences, pictures or link
+ * addresses; blank lines kept as one. */
+export function plainMarkdown(text: string): string {
+  return text
+    .split('\n')
+    .filter((l) => !/^\s*(```|~~~|---+\s*$|\*\*\*+\s*$|\|?\s*:?-{3,})/.test(l))
+    .map((l) => l
+      .replace(/^\s{0,3}#{1,6}\s+/, '')
+      .replace(/^\s*>\s?/, '')
+      .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/(\*\*|__|\*|_|~~|`)(?=\S)([^]*?\S)\1/g, '$2')
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s*\|\s*/g, (m, i) => (i === 0 ? '' : '  '))
+      .trimEnd())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
 
 /** A file's preview made plain for Chat's card on every client: shorter, and a slide as its colors and lines. */
 export function cardPreview(p: FilePreview): CardPreview {

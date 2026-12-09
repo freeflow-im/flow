@@ -135,6 +135,9 @@ describe('sharing on grants', () => {
     const card = (await call('ann', 'GET', `/api/library/card/${id}?workspace=harbor`)).body.card;
     expect(card.kind).toBe('grid');
     expect([card.rows[0][0], card.rows[1][1]]).toEqual(['Item', '42']);
+    // Docs' own thumbnail (the file grid's, and Chat's card's frame) shows the value too, not the formula.
+    const thumb = (await call('ann', 'GET', `/api/library/preview/${id}?workspace=harbor`)).body.preview;
+    expect([thumb.kind, thumb.rows[1][1]]).toEqual(['grid', '42']);
     expect((await call('bob', 'GET', `/api/library/card/${id}?workspace=harbor`)).status).toBe(404);
   });
 

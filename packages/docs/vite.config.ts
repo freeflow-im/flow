@@ -1,6 +1,7 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
   root: 'client',
@@ -16,7 +17,9 @@ export default defineConfig({
     // development"), which also answers /v1 (the suite bar, sign-in) and the WebSocket.
     proxy: Object.fromEntries(['/api', '/v1', '/privacy', '/terms', '/support', '/llms.txt', '/features', '/sitemap.xml', '/robots.txt'].map((p) => [p, { target: process.env.DOCS_API ?? 'http://localhost:3001', changeOrigin: false, ws: true }])),
   },
-  build: { outDir: '../dist/client', emptyOutDir: true },
+  // Two pages: the app (index.html) and one file's thumbnail (thumb.html, for Chat's card of a Docs link), which loads
+  // only what a thumbnail needs.
+  build: { outDir: '../dist/client', emptyOutDir: true, rollupOptions: { input: { main: fileURLToPath(new URL('client/index.html', import.meta.url)), thumb: fileURLToPath(new URL('client/thumb.html', import.meta.url)) } } },
   test: {
     root: '.',
     include: ['shared/**/*.test.ts', 'server/**/*.test.ts', 'client/src/**/*.test.ts', 'plugin/**/*.test.ts'],

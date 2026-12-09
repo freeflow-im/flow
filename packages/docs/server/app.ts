@@ -44,7 +44,7 @@ import { appName, ORIGIN_MARK } from '../shared/brand.ts';
 import { openGettingStarted } from './gettingStarted.ts';
 import { isFileId } from './ids.ts';
 import { ImageStore } from './images.ts';
-import { cardPreview, deckPreview, docPreview, markdownPreview, sheetPreview, whiteboardPreview, type FilePreview } from '../shared/preview.ts';
+import { GRID_COLS, GRID_ROWS, cardPreview, plainMarkdown, deckPreview, docPreview, markdownPreview, sheetPreview, whiteboardPreview, type FilePreview } from '../shared/preview.ts';
 /** The pictures Chat's card shows (a browser draws them all). */
 const CARD_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 import { cleanFolderName, cleanFolderPath, folderName, joinFolder, parentFolder } from '../shared/folders.ts';
@@ -1977,6 +1977,8 @@ export async function buildApp(opts: AppOptions) {
         return { card: rows ? cardPreview({ kind: 'grid', rows }) : { kind: 'none' } };
       }
       const preview: FilePreview = d.kind === 'doc' ? docPreview(d.doc) : d.kind === 'markdown' ? markdownPreview(d.markdown) : d.kind === 'deck' ? deckPreview(d.deck) : whiteboardPreview(d.board);
+      // A Markdown file's card shows its words, not its marks (# headings, **bold**).
+      if (d.kind === 'markdown' && preview.kind === 'text') return { card: cardPreview({ ...preview, text: plainMarkdown(preview.text) }) };
       return { card: cardPreview(preview) };
     });
 
@@ -2199,7 +2201,12 @@ export async function buildApp(opts: AppOptions) {
       }
       if (!loaded) return reply.code(404).send({ error: 'File not found' });
       const d = loaded.data;
-      const preview: FilePreview = d.kind === 'doc' ? docPreview(d.doc) : d.kind === 'markdown' ? markdownPreview(d.markdown) : d.kind === 'deck' ? deckPreview(d.deck) : d.kind === 'whiteboard' ? whiteboardPreview(d.board) : sheetPreview(d.workbook);
+      if (d.kind !== 'doc' && d.kind !== 'markdown' && d.kind !== 'deck' && d.kind !== 'whiteboard') {
+        // A spreadsheet's first cells as they show (formulas worked out), not as they are written.
+        const rows = displayGrid(d.workbook, GRID_ROWS, GRID_COLS);
+        return { preview: rows ? ({ kind: 'grid', rows: rows.map((r) => r.map((v) => v.slice(0, 40))) } satisfies FilePreview) : sheetPreview(d.workbook) };
+      }
+      const preview: FilePreview = d.kind === 'doc' ? docPreview(d.doc) : d.kind === 'markdown' ? markdownPreview(d.markdown) : d.kind === 'deck' ? deckPreview(d.deck) : whiteboardPreview(d.board);
       return { preview };
     });
 
