@@ -272,8 +272,16 @@ actor APIClient {
     }
 
     /// Authenticated raw-byte GET (file downloads, thumbnails, avatars).
-    func getData(_ path: String) async throws -> Data {
-        var req = URLRequest(url: baseURL.appending(path: path))
+    /// The server this client talks to, for matching links to it (Docs cards).
+    nonisolated var serverURL: URL { baseURL }
+
+    func getData(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
+        var comps = URLComponents(url: baseURL.appending(path: path), resolvingAgainstBaseURL: false)
+        if !query.isEmpty { comps?.queryItems = query }
+        guard let url = comps?.url else {
+            throw APIError(status: 0, code: "bad_url", message: "invalid URL for \(path)")
+        }
+        var req = URLRequest(url: url)
         let sentToken = token != nil
         let generation = self.generation
         if let token {

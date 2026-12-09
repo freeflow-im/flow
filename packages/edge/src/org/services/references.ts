@@ -79,7 +79,8 @@ export async function resolveInOrg(userId: string, workspaceId: string, refs: st
     if (!r || r.organizationId !== workspaceId) return denied(ref);
     if (r.app === 'chat') return chatReference(reader, ref, r.kind, r.id);
     const s = shared.get(ref);
-    if (!s) return { ref, ask: true };
+    // Not shared with the reader, or shared by them: the app knows their own role (an owner's is more than the share's).
+    if (!s || s.granter) return { ref, ask: true };
     const fileKind = r.app === 'docs' && r.kind !== 'folder' ? s.kind || undefined : undefined;
     return {
       ref, app: r.app, kind: r.kind, title: s.title || 'Untitled', role: s.role, icon: iconOf(r.app, r.kind, fileKind),

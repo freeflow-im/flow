@@ -39,12 +39,14 @@ import { Backup } from '#runtime/local/backup';
 import { r2FromEnv, S3ObjectStore, type ObjectStore } from '#runtime/local/blob';
 import { openDb, type DB } from './db.ts';
 import { uploadOf, Uploads } from './uploads.ts';
-import { EXPORT_FORMATS, ExportError, exportAll, exportFile, exportFolder, imageSource, loadFile, type ExportFormat } from './export.ts';
+import { displayGrid, EXPORT_FORMATS, ExportError, exportAll, exportFile, exportFolder, imageSource, loadFile, type ExportFormat } from './export.ts';
 import { appName, ORIGIN_MARK } from '../shared/brand.ts';
 import { openGettingStarted } from './gettingStarted.ts';
 import { isFileId } from './ids.ts';
 import { ImageStore } from './images.ts';
-import { deckPreview, docPreview, markdownPreview, sheetPreview, whiteboardPreview, type FilePreview } from '../shared/preview.ts';
+import { cardPreview, deckPreview, docPreview, markdownPreview, sheetPreview, whiteboardPreview, type FilePreview } from '../shared/preview.ts';
+/** The pictures Chat's card shows (a browser draws them all). */
+const CARD_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 import { cleanFolderName, cleanFolderPath, folderName, joinFolder, parentFolder } from '../shared/folders.ts';
 import { FolderStore, type Folders, type GrantUnder } from './folders.ts';
 import { inScope, scopeKey, scopeOf, scopeOfRow, viewerOf, type Owned, type Scope, type ScopeArg, type Viewer, type ViewerArg } from './scope.ts';
@@ -1611,10 +1613,28 @@ export async function buildApp(opts: AppOptions) {
         return t ? sharingOf(req, t.kind, t.id, t.role) : reply;
       });
 
+      // Which of some readers cannot open the object (Chat's share bar: the members of a channel a link to it is
+      // about to go to). Asked by one who can see it; each reader is an account in the object's organization, with the
+      // channels it is in, matched against the grants as that reader's own request would be.
+      r.post('/api/grants/:kind/:id/readers', async (req, reply) => {
+        const t = named(req, reply, 'viewer');
+        if (!t) return reply;
+        const b = (req.body ?? {}) as { readers?: unknown };
+        const readers = Array.isArray(b.readers) ? (b.readers as { userId?: unknown; accountId?: unknown; channelIds?: unknown }[]).slice(0, 1000) : [];
+        const workspaces = new Set(t.row.workspace_id ? [t.row.workspace_id] : []);
+        const without: string[] = [];
+        for (const x of readers) {
+          if (typeof x?.userId !== 'string' || typeof x.accountId !== 'string') continue;
+          const channelIds = Array.isArray(x.channelIds) ? x.channelIds.filter((c): c is string => typeof c === 'string') : [];
+          if (!roleOf(db, { userId: x.userId, accountId: x.accountId, channelIds, workspaces }, t.kind, t.row)) without.push(x.accountId);
+        }
+        return { role: t.role, without };
+      });
+
       r.put('/api/grants/:kind/:id', async (req, reply) => {
         const t = named(req, reply, 'manager');
         if (!t) return reply;
-        const b = (req.body ?? {}) as { principal?: unknown; role?: unknown };
+        const b = (req.body ?? {}) as { principal?: unknown; role?: unknown; notice?: unknown };
         if (!GRANTABLE.includes(b.role as Role)) return reply.code(400).send({ error: 'The role is viewer, editor or manager.' });
         let p: ReturnType<typeof parsePrincipal>;
         try {
@@ -1637,7 +1657,11 @@ export async function buildApp(opts: AppOptions) {
         }
         const id = p.kind === 'org' ? await setOrg(req, t.kind, t.id, t.row, true) : t.id;
         grant(db, t.kind, id, b.principal as `account:${string}`, b.role as Role, req.user!.id);
-        reportGrant(req, t.kind, id, String(b.principal), b.role as Role);
+        // `notice: false`: no "shared with you / this channel" line (Chat's share bar sends the link in its own message).
+        if (b.notice === false) {
+          const d = describeObject(t.kind, id);
+          if (d) reportChange(req, d, String(b.principal), b.role as Role, true);
+        } else reportGrant(req, t.kind, id, String(b.principal), b.role as Role);
         return { ...sharingOf(req, t.kind, id, t.role), ...(id !== t.id ? { id } : {}) };
       });
 
@@ -1928,6 +1952,33 @@ export async function buildApp(opts: AppOptions) {
       const { id } = req.params as { id: string };
       return isFileId(id) ? storedFiles.get(req.viewer, id) : null;
     };
+
+    // A file's picture for its card in Chat (@flow/shared/addresses' CardPreview; the suite's GET /v1/references/preview):
+    // a document's start, a sheet's cells or a slide as plain lines; a picture says only that it is one.
+    r.get('/api/library/card/:id', async (req, reply) => {
+      const { id } = req.params as { id: string };
+      if (!isFileId(id)) return reply.code(404).send({ error: 'File not found' });
+      if (!sheets.find(id)) {
+        const f = storedFile(req);
+        if (!f) return reply.code(404).send({ error: 'File not found' });
+        return { card: CARD_IMAGE_TYPES.includes(f.meta.type) ? { kind: 'image' } : { kind: 'none' } };
+      }
+      let loaded;
+      try {
+        loaded = await loadFile(sheets, req.viewer, id);
+      } catch {
+        return { card: { kind: 'none' } };
+      }
+      if (!loaded) return reply.code(404).send({ error: 'File not found' });
+      const d = loaded.data;
+      if (d.kind !== 'doc' && d.kind !== 'markdown' && d.kind !== 'deck' && d.kind !== 'whiteboard') {
+        // A spreadsheet's cells as they show, formulas worked out.
+        const rows = displayGrid(d.workbook, 5, 4);
+        return { card: rows ? cardPreview({ kind: 'grid', rows }) : { kind: 'none' } };
+      }
+      const preview: FilePreview = d.kind === 'doc' ? docPreview(d.doc) : d.kind === 'markdown' ? markdownPreview(d.markdown) : d.kind === 'deck' ? deckPreview(d.deck) : whiteboardPreview(d.board);
+      return { card: cardPreview(preview) };
+    });
 
     // The stored file called `name` in the request's folder, by a redirect to its own address: how a Markdown
     // preview shows a picture named by a path relative to the document (`images/chart.png`).

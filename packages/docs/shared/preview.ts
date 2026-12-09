@@ -1,6 +1,7 @@
 // A small picture of a file for the thumbnail view of the file list: enough of its content to recognise
 // it, built by the server (GET /api/library/preview/:id) and drawn by the client.
-import type { Deck, Slide, ThemeId } from './deck.ts';
+import type { CardPreview } from '@flow/shared/addresses';
+import { THEMES, type Deck, type Slide, type TextElement, type ThemeId } from './deck.ts';
 import type { Doc } from './doc.ts';
 import type { MarkdownDoc } from './markdown.ts';
 import { whiteboardText, type Whiteboard } from './whiteboard.ts';
@@ -82,4 +83,27 @@ export function sheetPreview(workbook: Workbook): FilePreview {
 export function deckPreview(deck: Deck): FilePreview {
   const slide = deck.slides[0];
   return slide ? { kind: 'slide', slide, theme: deck.theme } : { kind: 'empty' };
+}
+
+// ---- Chat's card (@flow/shared/addresses' CardPreview) ------------------------------------------------------------
+
+const CARD_TEXT = 280;
+const CARD_ROWS = 5;
+const CARD_COLS = 4;
+const CARD_LINES = 4;
+
+/** A file's preview made plain for Chat's card on every client: shorter, and a slide as its colors and lines. */
+export function cardPreview(p: FilePreview): CardPreview {
+  if (p.kind === 'text') return { kind: 'text', text: p.text.slice(0, CARD_TEXT) };
+  if (p.kind === 'grid') return { kind: 'grid', rows: p.rows.slice(0, CARD_ROWS).map((r) => r.slice(0, CARD_COLS).map((c) => c.slice(0, 24))) };
+  if (p.kind === 'slide') {
+    const theme = THEMES[p.theme] ?? THEMES.light;
+    const texts = p.slide.elements.filter((e): e is TextElement => e.type === 'text');
+    const titled = texts.find((e) => e.role === 'title') ?? texts[0];
+    const title = titled ? titled.paragraphs.map((x) => x.text).join(' ').trim().slice(0, 80) : '';
+    const lines = texts.filter((e) => e !== titled).flatMap((e) => e.paragraphs.map((x) => x.text.trim())).filter(Boolean).slice(0, CARD_LINES).map((l) => l.slice(0, 80));
+    const bg = p.slide.bg && !p.slide.bg.includes('gradient') ? p.slide.bg : theme.bg;
+    return { kind: 'slide', bg, color: theme.heading, title, lines };
+  }
+  return { kind: 'none' };
 }

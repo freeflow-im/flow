@@ -79,4 +79,11 @@ describe('resolveInOrg', () => {
       { ref: 'garbage', denied: true },
     ]);
   });
+
+  it('asks the app for one who shared it: their own role (an owner’s) is more than the share’s', async () => {
+    const shared = ref('docs', 'sheet', 'S3');
+    db.insert(schema.shares).values({ ref: shared, principal: 'org', role: 'viewer', grantedBy: acct(ANN), title: 'Q4 plan', kind: 'doc', at: Date.now() }).run();
+    expect(await run(() => resolveInOrg(ANN, ws, [shared]))).toEqual([{ ref: shared, ask: true }]);
+    expect(await run(() => resolveInOrg(BOB, ws, [shared]))).toMatchObject([{ ref: shared, role: 'viewer', title: 'Q4 plan' }]);
+  });
 });

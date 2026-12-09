@@ -107,6 +107,37 @@ describe('sharing on grants', () => {
     expect((await call('bob', 'GET', `/api/library?workspace=harbor&scope=shared&in=${encodeURIComponent(listed.id)}`)).status).toBe(404);
   });
 
+  it('says which readers cannot open a file, and shares with a channel quietly', async () => {
+    const id = (await call('ann', 'POST', '/api/docs', { title: 'Reach', workspace: 'harbor' })).body.doc.id;
+    const readers = [
+      { userId: 'bob', accountId: 'acct-bob', channelIds: [] },
+      { userId: 'cat', accountId: 'acct-cat', channelIds: ['general'] },
+      { userId: 'ann', accountId: 'acct-ann', channelIds: ['general'] },
+    ];
+    expect((await call('ann', 'POST', `/api/grants/sheet/${id}/readers?workspace=harbor`, { readers })).body).toEqual({ role: 'owner', without: ['acct-bob', 'acct-cat'] });
+    // One who cannot see the file learns nothing.
+    expect((await call('bob', 'POST', `/api/grants/sheet/${id}/readers?workspace=harbor`, { readers })).status).toBe(404);
+
+    const before = changes.length;
+    await call('ann', 'PUT', `/api/grants/sheet/${id}?workspace=harbor`, { principal: 'channel:general', role: 'viewer', notice: false });
+    expect(changes.slice(before)).toMatchObject([{ principal: 'channel:general', role: 'viewer', silent: true }]);
+    expect((await call('ann', 'POST', `/api/grants/sheet/${id}/readers?workspace=harbor`, { readers })).body.without).toEqual(['acct-bob']);
+    // A viewer may ask too.
+    expect((await call('cat', 'POST', `/api/grants/sheet/${id}/readers?workspace=harbor`, { readers })).body).toEqual({ role: 'viewer', without: ['acct-bob'] });
+  });
+
+  it('gives Chat a card of a file for one who can open it', async () => {
+    const id = (await call('ann', 'POST', '/api/sheets?workspace=harbor', { title: 'Card' })).body.sheet.id;
+    const got = (await call('ann', 'GET', `/api/sheets/${id}`)).body;
+    const wb = got.sheet?.workbook ?? got.workbook;
+    Object.assign(wb.tabs[0].cells, { A1: { v: 'Item' }, B1: { v: '2' }, B2: { v: '=B1*21' } });
+    expect((await call('ann', 'PUT', `/api/sheets/${id}`, { workbook: wb, base: got.sheet?.updatedAt ?? got.updatedAt })).status).toBeLessThan(300);
+    const card = (await call('ann', 'GET', `/api/library/card/${id}?workspace=harbor`)).body.card;
+    expect(card.kind).toBe('grid');
+    expect([card.rows[0][0], card.rows[1][1]]).toEqual(['Item', '42']);
+    expect((await call('bob', 'GET', `/api/library/card/${id}?workspace=harbor`)).status).toBe(404);
+  });
+
   it('makes a link anyone can open, as the older routes did, and stops it', async () => {
     const id = (await call('ann', 'POST', '/api/decks', { title: 'Talk', workspace: 'harbor' })).body.deck.id;
     const { url } = (await call('ann', 'POST', `/api/grants/sheet/${id}/link?workspace=harbor`)).body;

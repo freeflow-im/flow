@@ -708,7 +708,7 @@ export default function Main({ onActivityUnread }: { onActivityUnread?: (count: 
               <>
                 <ChannelView key={sel.channelId} channelId={sel.channelId} />
                 {/* tabbed side panel: Thread + the channel's artifacts (phase 13) */}
-                {(sel.threadRootId || sel.artifactId || sel.filesOpen) && <SidePanel />}
+                {(sel.threadRootId || sel.artifactId || sel.filesOpen || sel.docsOpen) && <SidePanel />}
               </>
             ) : (
               <div className="flex min-w-0 flex-1 flex-col">

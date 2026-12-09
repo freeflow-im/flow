@@ -149,6 +149,20 @@ function display(engine: Engine, tab: Tab, r: number, c: number): string {
   return formatValue(v, cell.st, implied);
 }
 
+/** The top-left cells of a workbook's first tab as displayed (formulas worked out): Chat's card of a spreadsheet. */
+export function displayGrid(wb: Workbook, rows: number, cols: number): string[][] | null {
+  const tab = wb.tabs[0];
+  if (!tab) return null;
+  const engine = new Engine(wb);
+  let any = false;
+  const grid = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => {
+    const v = display(engine, tab, r, c);
+    if (v) any = true;
+    return v;
+  }));
+  return any ? grid : null;
+}
+
 const csvCell = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
 /** One tab as CSV, with values as displayed. */

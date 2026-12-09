@@ -195,7 +195,7 @@ export function PanelPage() {
                 onDragStart={(e) => startFlowRefDrag(e, refOf(r), new URL(appUrl(pathOfFile(r.kind, r.id)), window.location.origin).href)}
                 onDragEnd={endFlowRefDrag}
                 onClick={() => openInHost(appUrl(pathOfFile(r.kind, r.id)))}
-                title={`Open ${r.title} in Docs, or drag it onto an email`}
+                title={`Open ${r.title} in Docs, or drag it into an email or a chat message`}
               >
                 <span className="docs-panel-icon">{kindIcon({ kind: r.kind, title: r.title }, 18)}</span>
                 <span className="docs-panel-name">{r.title}</span>

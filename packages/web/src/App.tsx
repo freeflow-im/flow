@@ -334,6 +334,7 @@ function SessionApp({ runtime }: { runtime: ConnectionRuntime }) {
   const [channelId, setChannelId] = useState<string | null>(initialNavigation?.channelId ?? null);
   const [artifactId, setArtifactId] = useState<string | null>(initialNavigation?.artifactId ?? null);
   const [filesOpen, setFilesOpen] = useState(false);
+  const [docsOpen, setDocsOpen] = useState(false);
   const [threadRootId, setThreadRootId] = useState<string | null>(initialNavigation?.threadRootId ?? null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [focusMessageId, setFocusMessageId] = useState<string | null>(null);
@@ -455,6 +456,7 @@ function SessionApp({ runtime }: { runtime: ConnectionRuntime }) {
       setArtifactId(null);
       setThreadRootId(null);
       setFilesOpen(false);
+      setDocsOpen(false);
       setEditingMessageId(null);
       setFocusMessageId(null);
       setNav(emptyNavHistory);
@@ -689,6 +691,7 @@ function SessionApp({ runtime }: { runtime: ConnectionRuntime }) {
           channelId,
           artifactId,
           filesOpen,
+          docsOpen,
           threadRootId,
           editingMessageId,
           focusMessageId,
@@ -706,6 +709,7 @@ function SessionApp({ runtime }: { runtime: ConnectionRuntime }) {
             setChannelId(saved?.channelId ?? null);
             setArtifactId(saved?.artifactId ?? null);
             setFilesOpen(false);
+            setDocsOpen(false);
             setThreadRootId(saved?.threadRootId ?? null);
             setEditingMessageId(null);
             setFocusMessageId(null);
@@ -724,7 +728,10 @@ function SessionApp({ runtime }: { runtime: ConnectionRuntime }) {
           // any) stays open — they're tabs in the same panel (phase 13).
           selectArtifact: (id) => {
             setArtifactId(id);
-            if (id) setFilesOpen(false);
+            if (id) {
+              setFilesOpen(false);
+              setDocsOpen(false);
+            }
             setEditingMessageId(null);
             setFocusMessageId(null);
             // select the artifact's channel so the conversation shows behind it
@@ -753,6 +760,7 @@ function SessionApp({ runtime }: { runtime: ConnectionRuntime }) {
             }
             setArtifactId(id);
             setFilesOpen(false);
+            setDocsOpen(false);
             setEditingMessageId(null);
             setFocusMessageId(null);
           },
@@ -763,17 +771,30 @@ function SessionApp({ runtime }: { runtime: ConnectionRuntime }) {
             if (id) {
               setArtifactId(null);
               setFilesOpen(false);
+              setDocsOpen(false);
             }
           },
           // The Files tab (#347) takes the panel the way an artifact tab does.
           openFiles: (open) => {
             setFilesOpen(open);
-            if (open) setArtifactId(null);
+            if (open) {
+              setArtifactId(null);
+              setDocsOpen(false);
+            }
+          },
+          // The Docs tab takes the panel the same way, and stays open across channels.
+          openDocs: (open) => {
+            setDocsOpen(open);
+            if (open) {
+              setArtifactId(null);
+              setFilesOpen(false);
+            }
           },
           // Switch the side panel to the Thread tab (thread stays open).
           showThread: () => {
             setArtifactId(null);
             setFilesOpen(false);
+            setDocsOpen(false);
           },
           // Close the whole side panel.
           closeSidePanel: () => {
@@ -781,12 +802,14 @@ function SessionApp({ runtime }: { runtime: ConnectionRuntime }) {
             threadMemory.remember(channelId, null);
             setArtifactId(null);
             setFilesOpen(false);
+            setDocsOpen(false);
           },
           setEditingMessage: setEditingMessageId,
           jumpToMessage: (toChannelId, messageId, toThreadRootId) => {
             threadMemory.remember(channelId, threadRootId);
             setArtifactId(null);
             setFilesOpen(false);
+            setDocsOpen(false);
             setChannelId(toChannelId);
             // An explicit jump decides what's open in the target channel — a
             // top-level target closes whatever thread it had parked.

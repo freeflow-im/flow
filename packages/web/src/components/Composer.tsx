@@ -1,4 +1,7 @@
 import { useBoundApi } from '../lib/useBoundApi';
+import DocShareBar from './DocShareBar';
+import { readFlowRef } from '@flow/suite-bar';
+import { docsAddressOf } from '../lib/references';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FileDTO, MessageDTO } from '@flow/shared';
 import { emojiMatches } from '@flow/shared';
@@ -497,7 +500,22 @@ export default function Composer({
   const onDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragOver(false);
-    if (!dictation.isActive && e.dataTransfer.files.length > 0) void pickFiles(e.dataTransfer.files);
+    if (dictation.isActive) return;
+    // A file from the side panel's Docs tab: its address goes in the message, where it shows as a card (and the share
+    // bar asks about anyone in the channel who cannot open it).
+    const docsFile = readFlowRef(e.dataTransfer);
+    if (docsFile && sel.workspaceId) {
+      const path = docsAddressOf(docsFile, sel.workspaceId);
+      if (path) {
+        const el = editorRef.current;
+        const value = el ? domToText(el) : text;
+        const before = value && !/\s$/.test(value) ? ' ' : '';
+        insertAtCaret(`${before}${new URL(path, serverOrigin).href} `);
+        el?.focus();
+      }
+      return;
+    }
+    if (e.dataTransfer.files.length > 0) void pickFiles(e.dataTransfer.files);
   };
 
   const undoDictation = () => {
@@ -580,6 +598,7 @@ export default function Composer({
           </span>
         </div>
       )}
+      {!editingId && !visitorMode && <DocShareBar text={text} channelId={channelId} workspaceId={sel.workspaceId} testPrefix={testPrefix} />}
       {addedNotice && (
         <p data-testid="mention-cta-added" className="mb-1.5 px-1 text-xs text-muted">
           {addedNotice}

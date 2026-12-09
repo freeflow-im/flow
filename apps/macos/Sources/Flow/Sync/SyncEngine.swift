@@ -1354,6 +1354,37 @@ actor SyncEngine {
         return try await api.post("/v1/files/\(pres.file.id)/complete")
     }
 
+    // MARK: - Docs cards
+
+    /// The server this engine's connection talks to.
+    nonisolated var serverOrigin: URL { api.serverURL }
+
+    /// Cards already asked for this session, by reference: a card is asked once, as on the web.
+    private var docsCards: [String: Task<DocsCard?, Never>] = [:]
+
+    /// What a Docs link in a message shows (GET /v1/references for its title, GET /v1/references/preview for its
+    /// picture), as this reader; nil when the reader cannot open it or the server has no Docs.
+    func docsCard(for link: DocsLink, channelId: String) async -> DocsCard? {
+        guard let org = await workspaceId(ofChannel: channelId) else { return nil }
+        let ref = link.ref(in: org)
+        if let task = docsCards[ref] { return await task.value }
+        let api = self.api
+        let task = Task<DocsCard?, Never> {
+            let q = [URLQueryItem(name: "workspace", value: org)]
+            guard let resolved: ResolvedReferences = try? await api.get("/v1/references", query: q + [URLQueryItem(name: "refs", value: ref)]),
+                  let r = resolved.references.first, r.denied != true, r.title != nil
+            else { return nil }
+            let preview: CardPreviewResponse? = try? await api.get("/v1/references/preview", query: q + [URLQueryItem(name: "ref", value: ref)])
+            var image: Data? = nil
+            if preview?.card == .image {
+                image = try? await api.getData("/v1/references/preview/image", query: q + [URLQueryItem(name: "ref", value: ref)])
+            }
+            return DocsCard(link: link, ref: ref, title: r.title ?? "", fileKind: r.fileKind ?? link.fileKind, preview: preview?.card ?? .none, image: image)
+        }
+        docsCards[ref] = task
+        return await task.value
+    }
+
     /// A file's original bytes.
     private func fileBytes(_ file: FileAttachment) async throws -> Data {
         try await api.getData("/v1/files/\(file.id)")
