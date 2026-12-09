@@ -169,8 +169,6 @@ export function effectiveRole(input: EffectiveRoleInput): Role | null {
 
 // ---- queries --------------------------------------------------------------------
 
-const placeholders = (n: number) => Array.from({ length: n }, () => '?').join(', ');
-
 /** Every grant on the chain's objects, in one query. Feed the rows to `grantFromRow` and group by object. An empty
  * chain is a query that returns nothing. */
 export function grantsForChainSql(chain: readonly { objectKind: string; objectId: string }[]): SqlStatement {
@@ -185,11 +183,13 @@ export function grantsForChainSql(chain: readonly { objectKind: string; objectId
 /** The distinct `(object_kind, object_id)` pairs with a live grant to one of the reader's principals, for "Shared
  * with me"; narrowed to one kind when given. `org` is left out: an organization-wide grant is the organization's
  * root, not something shared with this reader. The caller drops the reader's own objects (the owner is a column of
- * its table) and resolves each role with `effectiveRole` if it shows one. */
+ * its table) and resolves each role with `effectiveRole` if it shows one.
+ * The principals go in as one JSON array (`json_each`), not one `?` each: a reader has one principal per channel, and a
+ * Durable Object's SQLite refuses more than 100 bound values ("too many SQL variables"). */
 export function objectsSharedWithSql(reader: GrantReader, objectKind?: string, now: number = Date.now()): SqlStatement {
   const principals = principalsOf(reader).filter(p => p !== ORG_PRINCIPAL);
-  const params: (string | number)[] = [...principals];
-  let sql = `SELECT DISTINCT object_kind, object_id FROM grants WHERE principal IN (${placeholders(principals.length)})`;
+  const params: (string | number)[] = [JSON.stringify(principals)];
+  let sql = 'SELECT DISTINCT object_kind, object_id FROM grants WHERE principal IN (SELECT value FROM json_each(?))';
   if (objectKind !== undefined) { sql += ' AND object_kind = ?'; params.push(objectKind); }
   sql += ' AND (expires_at IS NULL OR expires_at > ?)';
   params.push(now);

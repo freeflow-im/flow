@@ -136,9 +136,22 @@ describe('SQL helpers', () => {
 
   it("objectsSharedWithSql: the reader's principals but org, then kind, then now", () => {
     const q = objectsSharedWithSql({ ...bob, linkTokens: ['tok'] }, 'file', T0);
-    expect(q.params).toEqual(['account:acc_bob', 'channel:ch_eng', 'channel:ch_sales', 'link:tok', 'file', T0]);
-    expect(q.sql).toContain('principal IN (?, ?, ?, ?)');
-    expect(objectsSharedWithSql(ann, undefined, T0).params).toEqual(['account:acc_ann', T0]);
+    expect(q.params).toEqual([JSON.stringify(['account:acc_bob', 'channel:ch_eng', 'channel:ch_sales', 'link:tok']), 'file', T0]);
+    expect(q.sql).toContain('principal IN (SELECT value FROM json_each(?))');
+    expect(objectsSharedWithSql(ann, undefined, T0).params).toEqual([JSON.stringify(['account:acc_ann']), T0]);
+  });
+
+  it('objectsSharedWithSql: binds the same few values however many channels the reader is in', () => {
+    // A Durable Object's SQLite allows 100 bound values; one per channel broke Shared with me in production.
+    const reader: GrantReader = { accountId: 'acc_bob', channelIds: Array.from({ length: 500 }, (_, i) => `ch_${i}`) };
+    expect(objectsSharedWithSql(reader, 'file', T0).params).toHaveLength(3);
+    const db = new DatabaseSync(':memory:');
+    for (const ddl of GRANTS_DDL) db.exec(ddl);
+    const g = grantSql(grant('file', 'f9', 'channel:ch_499', 'viewer'));
+    db.prepare(g.sql).run(...g.params);
+    const q = objectsSharedWithSql(reader, undefined, T0);
+    expect(db.prepare(q.sql).all(...q.params).map(r => ({ ...r }))).toEqual([{ object_kind: 'file', object_id: 'f9' }]);
+    db.close();
   });
 
   it('mutations', () => {

@@ -7,8 +7,9 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp, type FileChange, type GrantChange } from './app.ts';
 
-const members: Record<string, string[]> = { ann: ['harbor', 'juniper'], bob: ['harbor', 'juniper'], cat: ['harbor'], dave: [] };
-const channels: Record<string, string[]> = { ann: ['general'], bob: [], cat: ['general'], dave: ['general'] };
+const members: Record<string, string[]> = { ann: ['harbor', 'juniper'], bob: ['harbor', 'juniper'], cat: ['harbor'], dave: [], eve: ['harbor'] };
+// Eve is in many channels: more than the 100 bound values a Durable Object's SQLite allows in one query.
+const channels: Record<string, string[]> = { ann: ['general'], bob: [], cat: ['general'], dave: ['general'], eve: [...Array.from({ length: 150 }, (_, i) => `c${i}`), 'general'] };
 const linkSharing: Record<string, boolean> = { harbor: true, juniper: false };
 let dir: string;
 let host: ReturnType<typeof Fastify>;
@@ -105,6 +106,14 @@ describe('sharing on grants', () => {
     expect(top.folders).toEqual([{ name: 'Q4', path: listed.id, id: listed.id }]);
     expect(titles((await call('cat', 'GET', `/api/library?workspace=harbor&scope=shared&in=${encodeURIComponent(listed.id)}`)).body.docs)).toEqual(['Inside']);
     expect((await call('bob', 'GET', `/api/library?workspace=harbor&scope=shared&in=${encodeURIComponent(listed.id)}`)).status).toBe(404);
+  });
+
+  it('lists Shared with me for a reader in many channels', async () => {
+    const id = (await call('ann', 'POST', '/api/docs', { title: 'Crowd', workspace: 'harbor' })).body.doc.id;
+    await call('ann', 'PUT', `/api/grants/sheet/${id}?workspace=harbor`, { principal: 'channel:general', role: 'viewer', notice: false });
+    const res = await call('eve', 'GET', '/api/library?workspace=harbor&scope=shared');
+    expect(res.status).toBe(200);
+    expect(titles(res.body.docs)).toContain('Crowd');
   });
 
   it('says which readers cannot open a file, and shares with a channel quietly', async () => {
