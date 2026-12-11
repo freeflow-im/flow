@@ -20,6 +20,7 @@ import { useAppMenus } from './hooks/menus';
 import { useAccountSetup, useChat, useInbox, useRecentFiles, useToday } from './hooks/home';
 import { useOrganizations } from './hooks/organization';
 import { setupApi } from './setup/api';
+import { setupPutOff } from './setup/later';
 import { channelAddress, chatUnread, dmWith, greeting, sidebarChannels, summaryLine } from './lib/home';
 import { FRAMED_APPS, channelOf, openedIn, type FramedApp } from './lib/views';
 import { settingsAddress } from '@flow/suite-bar';
@@ -66,13 +67,15 @@ export function App() {
     if (setup.guest) window.location.replace('/chat/');
   }, [setup.guest]);
   // Setup (docs/specs/onboarding.md §5): a person with no workspace starts it, and one who has not finished it goes back
-  // to it, from Home's own front page only (an app's address opened in Home is followed as asked).
+  // to it, from Home's own front page only (an app's address opened in Home is followed as asked). One who chose "Finish
+  // setup later" (setup/later.ts) stays here, with a note that takes them back.
   const onFront = !openedIn(window.location.search) && frames.view === 'home';
-  const setupState = useQuery({ queryKey: ['setup', orgId], queryFn: () => setupApi.state(orgId!), enabled: !!orgId && onFront && !setup.guest, retry: false });
+  const setupState = useQuery({ queryKey: ['setup', orgId], queryFn: () => setupApi.state(orgId!), enabled: !!orgId && !setup.guest, retry: false });
+  const setupLater = !!orgId && !!setupState.data?.pending && setupPutOff(orgId);
   useEffect(() => {
     if (!onFront) return;
-    if ((organizations.ready && !org) || setupState.data?.pending) window.location.replace('/home/setup');
-  }, [onFront, organizations.ready, org, setupState.data?.pending]);
+    if ((organizations.ready && !org) || (setupState.data?.pending && !setupLater)) window.location.replace('/home/setup');
+  }, [onFront, organizations.ready, org, setupState.data?.pending, setupLater]);
   // The organization shown is kept where Chat keeps its selection, so a channel or an agent opened from here opens in it
   // (Chat follows an `open=` link only in the organization it has selected; with none it asks which one first).
   useEffect(() => {
@@ -182,6 +185,14 @@ export function App() {
                   <button type="button" className="text-muted hover:text-ink" aria-label="Dismiss" onClick={() => setNotice(null)}>
                     ✕
                   </button>
+                </div>
+              )}
+              {setupLater && (
+                <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-hairline bg-white px-4 py-3 text-sm" data-testid="home-setup-later">
+                  <span className="flex-1">Your workspace setup isn't finished yet.</span>
+                  <a href="/home/setup" target="_top" className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-white hover:bg-primary-deep">
+                    Continue setup
+                  </a>
                 </div>
               )}
               {/* Below the sidebar's width, the apps as a row: the sidebar is hidden there. */}

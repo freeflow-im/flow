@@ -84,6 +84,9 @@ Admin › Agents.
 - A person is marked pending when the Org object makes their assistant (a new native member: the creator of a new
   workspace, or a joiner). People who were members before this shipped are never marked, so they never see setup.
 - Home sends a pending person to `/home/setup`, and a person with no workspace to step 1.
+- "Finish setup later" in setup's header (once the workspace exists) opens Home and keeps setup pending. Home then
+  stops sending the person back and shows a Continue setup note instead. The choice is kept in the browser
+  (`flow.home.setupLater`, per organization) and cleared when setup is finished.
 
 ## 6. Not built here
 

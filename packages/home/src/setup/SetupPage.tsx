@@ -1,6 +1,7 @@
 // Setup (docs/specs/onboarding.md §1): Home's own page at /home/setup, with no sidebar. A step bar, then one step at a
 // time: the workspace, its own domain (when one was chosen), the person's own email and calendar, the model its agents run on, their assistant (their
 // Chief of Staff), Omni, the team and automations. Each step moved to is saved, so a reload comes back to it; "Finish setup" ends it and opens Home.
+// Once the workspace exists, "Finish setup later" opens Home with setup still pending (./later.ts).
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { chooseOrganization, ORGANIZATIONS_KEY, useOrganizations } from '../hooks/organization';
@@ -15,6 +16,7 @@ import { OmniStep } from './OmniStep';
 import { TeamStep } from './TeamStep';
 import { AutomationsStep } from './AutomationsStep';
 import { Logo } from './ui';
+import { clearPutOff, putOffSetup } from './later';
 
 /** The step the address names (`?step=3`), if any. */
 function stepInAddress(): StepNumber | null {
@@ -69,8 +71,16 @@ export function SetupPage() {
     if (n) go(n);
   };
   const finish = async () => {
-    if (orgId) await setupApi.save(orgId, { done: true }).catch(() => undefined);
+    if (orgId) {
+      clearPutOff(orgId);
+      await setupApi.save(orgId, { done: true }).catch(() => undefined);
+    }
     await qc.invalidateQueries({ queryKey: ['setup', orgId] });
+    window.location.assign('/home/');
+  };
+  // Leave for Home now: setup stays pending, and Home offers to continue it instead of sending the person back.
+  const later = () => {
+    if (orgId) putOffSetup(orgId);
     window.location.assign('/home/');
   };
 
@@ -108,6 +118,11 @@ export function SetupPage() {
             );
           })}
         </ol>
+        {org && (
+          <button type="button" onClick={later} className="ml-auto text-sm text-muted underline-offset-2 hover:text-ink hover:underline" data-testid="setup-later">
+            Finish setup later
+          </button>
+        )}
       </header>
       <main className="mx-auto flex w-full max-w-[1200px] flex-wrap items-start gap-12 px-4 py-10 sm:px-10 sm:py-14">
         {step > 1 && !org && <p className="text-sm text-muted">Loading…</p>}
