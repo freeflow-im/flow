@@ -6,6 +6,9 @@ import { Lock, Mic, MicOff, Video, VideoOff } from 'lucide-react';
 import { signInUrl } from '../api';
 import { pickDevice, rememberDevice, rememberedDevices, useDeviceLists, type DeviceChoice, type DeviceKind } from '../lib/devices';
 import { DevicePickers, MicLevel, TestSpeaker } from './DevicePickers';
+import { BackgroundPicker } from './BackgroundPicker';
+import { canUseBackgrounds, rememberBackground, rememberedBackground, type Background } from '../lib/background';
+import { startPreview } from '../lib/backgroundEffect';
 
 export interface JoinChoice {
   audio: boolean;
@@ -72,12 +75,25 @@ function useLocalStream(kind: 'video' | 'audio', on: boolean, deviceId: string |
   return { stream, error };
 }
 
-function Preview({ stream }: { stream: MediaStream | null }) {
+/** The camera, mirrored; with a background effect it is drawn through the effect onto a canvas instead. */
+function Preview({ stream, background, onError }: { stream: MediaStream | null; background: Background; onError: (message: string) => void }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const track = stream?.getVideoTracks()[0];
+  const effect = background.kind !== 'none' && !!track;
   useEffect(() => {
     if (ref.current) ref.current.srcObject = stream;
-  }, [stream]);
-  return <video ref={ref} autoPlay playsInline muted className="size-full -scale-x-100 object-cover" />;
+  }, [stream, effect]);
+  useEffect(() => {
+    if (background.kind === 'none' || !track || !canvas.current) return;
+    return startPreview(track, background, canvas.current, (e) => onError(`The background could not be shown: ${e instanceof Error ? e.message : String(e)}`));
+    // onError is a state setter; the preview restarts only when the camera or the background changes.
+  }, [track, background, onError]);
+  return effect ? (
+    <canvas ref={canvas} data-testid="background-preview" className="size-full -scale-x-100 object-cover" />
+  ) : (
+    <video ref={ref} autoPlay playsInline muted className="size-full -scale-x-100 object-cover" />
+  );
 }
 
 function Toggle({ label, on, onClick, children }: { label: string; on: boolean; onClick: () => void; children: React.ReactNode }) {
@@ -114,6 +130,13 @@ export function CheckScreen({
   const [video, setVideo] = useState(false);
   const [name, setName] = useState(rememberedName);
   const [chosen, setChosen] = useState<DeviceChoice>(rememberedDevices);
+  const [background, setBackground] = useState<Background>(rememberedBackground);
+  const [backgroundError, setBackgroundError] = useState<string | null>(null);
+  const chooseBackground = (b: Background) => {
+    rememberBackground(b);
+    setBackgroundError(null);
+    setBackground(b);
+  };
   const camera = useLocalStream('video', video, chosen.videoinput);
   const mic = useLocalStream('audio', audio, chosen.audioinput);
   // Device names appear once the browser has given the camera or microphone, so the lists load again then.
@@ -142,7 +165,7 @@ export function CheckScreen({
       <form onSubmit={join} className="flex w-full max-w-4xl flex-wrap items-center justify-center gap-8">
         <div className="flex w-full max-w-[560px] flex-col items-center gap-3">
           <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-xl bg-[#3c4043]">
-            {video ? <Preview stream={camera.stream} /> : <span className="text-sm text-[#bdc1c6]">Camera is off</span>}
+            {video ? <Preview stream={camera.stream} background={background} onError={setBackgroundError} /> : <span className="text-sm text-[#bdc1c6]">Camera is off</span>}
             <div className="absolute inset-x-0 bottom-3 flex justify-center gap-3">
               <Toggle label={audio ? 'Turn microphone off' : 'Turn microphone on'} on={audio} onClick={() => setAudio((a) => !a)}>
                 {audio ? <Mic size={22} /> : <MicOff size={22} />}
@@ -152,12 +175,13 @@ export function CheckScreen({
               </Toggle>
             </div>
           </div>
-          {(camera.error || mic.error) && (
+          {(camera.error || mic.error || backgroundError) && (
             <p role="alert" className="m-0 text-sm text-[#f28b82]">
-              {camera.error ?? mic.error}
+              {camera.error ?? mic.error ?? backgroundError}
             </p>
           )}
           <DevicePickers lists={lists} value={inUse} onChange={choose} />
+          {canUseBackgrounds() && <BackgroundPicker value={background} onChange={chooseBackground} />}
           <div className="flex w-full items-center justify-between">
             {audio ? <MicLevel stream={mic.stream} /> : <span className="text-xs text-[#bdc1c6]">Microphone is off</span>}
             <TestSpeaker speaker={inUse.audiooutput} />

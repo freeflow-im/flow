@@ -22,6 +22,9 @@ import { AutoClose } from './AutoClose';
 import { useMediaQuery, useResizableWidth } from '../hooks/layout';
 import { pickDevice, rememberDevice, rememberedDevices, routeToSpeaker, useDeviceLists, type DeviceChoice, type DeviceKind } from '../lib/devices';
 import { DevicePickers, TestSpeaker } from './DevicePickers';
+import { BackgroundPicker } from './BackgroundPicker';
+import { canUseBackgrounds, NO_BACKGROUND, rememberBackground, rememberedBackground, type Background } from '../lib/background';
+import { roomBackground } from '../lib/backgroundEffect';
 import { keepPin, sameView, stageLayout, type Pin as PinChoice, type View } from '../lib/stage';
 import { nearestCorner, rememberedSelfView, rememberSelfView, selfFloats, type Corner, type SelfView } from '../lib/selfView';
 
@@ -35,6 +38,24 @@ const SpeakerContext = createContext<string | undefined>(undefined);
 async function switchInput(self: RTKSelf, kind: 'videoinput' | 'audioinput', id: string): Promise<void> {
   const device = await self.getDeviceById(id, kind === 'videoinput' ? 'video' : 'audio').catch(() => null);
   if (device) await self.setDevice(device);
+}
+
+/**
+ * The background effect on this person's camera (lib/backgroundEffect.ts): the remembered one from the moment of
+ * joining (a huddle skips the check screen), then whatever is picked in Audio and video settings.
+ */
+function useRoomBackground(self: RTKSelf, onError: (message: string) => void): [Background, (b: Background) => void] {
+  const effect = useMemo(() => roomBackground(self), [self]);
+  const [background, setBackground] = useState<Background>(() => (canUseBackgrounds() ? rememberedBackground() : NO_BACKGROUND));
+  useEffect(() => () => effect.stop(), [effect]);
+  useEffect(() => {
+    effect.set(background).catch((e: unknown) => onError(`Could not change the background: ${e instanceof Error ? e.message : String(e)}`));
+  }, [effect, background, onError]);
+  const choose = useCallback((b: Background) => {
+    rememberBackground(b);
+    setBackground(b);
+  }, []);
+  return [background, choose];
 }
 
 /** Who is joining which room: a member (`meeting` set) or a guest (only the link's preview). */
@@ -528,6 +549,7 @@ function InRoom({ client, info, replaces, onLeft }: { client: Client; info: Room
     audioinput: current.audio?.deviceId ?? pickDevice(lists.audioinput, undefined),
     audiooutput: pickDevice(lists.audiooutput, chosenSpeaker),
   };
+  const [background, chooseBackground] = useRoomBackground(self, setMediaError);
   const chooseDevice = (kind: DeviceKind, id: string) => {
     rememberDevice(kind, id);
     if (kind === 'audiooutput') return setChosenSpeaker(id);
@@ -718,6 +740,7 @@ function InRoom({ client, info, replaces, onLeft }: { client: Client; info: Room
             </button>
           </div>
           <DevicePickers lists={lists} value={inUse} onChange={chooseDevice} />
+          {canUseBackgrounds() && <BackgroundPicker value={background} onChange={chooseBackground} />}
           <div className="flex justify-end">
             <TestSpeaker speaker={inUse.audiooutput} />
           </div>
