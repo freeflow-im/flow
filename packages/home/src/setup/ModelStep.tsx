@@ -15,7 +15,7 @@ import {
 } from '@flow/shared/assistant';
 import { adminAddress } from '@flow/shared/addresses';
 import { modelReady, setupApi } from './api';
-import { ErrorText, input, lead, PrimaryButton, SideCard, StepHeading, TextButton } from './ui';
+import { ErrorText, input, lead, PrimaryButton, SecondaryButton, SideCard, StepHeading, TextButton } from './ui';
 
 /** The providers a key can come from, as the step offers them. */
 export const KEY_PROVIDERS: { id: KeyProvider; name: string; hint: string; placeholder: string; keysUrl: string }[] = [
@@ -33,6 +33,7 @@ export function ModelStep({ org, stepOf, onDone, onBack }: { org: WorkspaceDTO; 
   const [model, setModel] = useState<string>(DEFAULT_MODEL.anthropic);
   const [key, setKey] = useState('');
   const [changing, setChanging] = useState(false);
+  const [skipping, setSkipping] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -152,16 +153,11 @@ export function ModelStep({ org, stepOf, onDone, onBack }: { org: WorkspaceDTO; 
               {changing ? (
                 <TextButton onClick={() => setChanging(false)}>Cancel</TextButton>
               ) : (
-                <TextButton onClick={onDone} testid="setup-model-skip">Skip for now</TextButton>
+                !skipping && <TextButton onClick={() => setSkipping(true)} testid="setup-model-skip">Skip</TextButton>
               )}
-              {onBack && !changing && <TextButton onClick={onBack}>Back</TextButton>}
+              {onBack && !changing && !skipping && <TextButton onClick={onBack}>Back</TextButton>}
             </div>
-            {!changing && (
-              <p className="m-0 text-sm text-muted" data-testid="setup-model-skip-note">
-                {ready ? 'Until you add a key, your agents use FreeFlow’s built-in model.' : 'Your agents can’t answer until the workspace has a model.'}{' '}
-                You can add one later in <a href={adminAddress('agents')} className="font-medium text-primary-deep underline">Admin › Agents</a>.
-              </p>
-            )}
+            {skipping && !changing && <SkipAlert ready={ready} onSkip={onDone} onCancel={() => setSkipping(false)} />}
           </form>
         )}
 
@@ -177,5 +173,26 @@ export function ModelStep({ org, stepOf, onDone, onBack }: { org: WorkspaceDTO; 
         </ul>
       </SideCard>
     </>
+  );
+}
+
+/** What skipping the step means, said before the person goes on without a model. */
+function SkipAlert({ ready, onSkip, onCancel }: { ready: boolean | null; onSkip: () => void; onCancel: () => void }) {
+  return (
+    <div role="alert" className="flex flex-col gap-3 rounded-xl border border-warn-border bg-warn-bg p-4 text-sm leading-relaxed text-ink" data-testid="setup-model-skip-alert">
+      <p className="m-0">
+        <b>You can use FreeFlow without a model.</b> Chat, Mail, Calendar, Docs and Meet all work.{' '}
+        {ready
+          ? 'Your agents will use FreeFlow’s built-in model until you add your own key.'
+          : 'Your agents, like the Chief of Staff and Omni, won’t answer until the workspace has a model.'}
+      </p>
+      <p className="m-0">
+        You can add a key later in <a href={adminAddress('agents')} className="font-medium text-primary-deep underline">Admin › Agents</a>.
+      </p>
+      <div className="flex flex-wrap items-center gap-5">
+        <SecondaryButton onClick={onSkip} testid="setup-model-skip-confirm">Skip anyway</SecondaryButton>
+        <TextButton onClick={onCancel} testid="setup-model-skip-cancel">Cancel</TextButton>
+      </div>
+    </div>
   );
 }
