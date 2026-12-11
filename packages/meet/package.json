@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@cloudflare/realtimekit": "2.0.4",
+    "@cloudflare/realtimekit-virtual-background": "0.0.3",
     "@flow/shared": "workspace:*",
     "@flow/suite-bar": "workspace:*",
     "@tanstack/react-query": "^5.62.0",
